@@ -49,6 +49,10 @@ def _dirty_paths(repo: Path) -> set[str]:
     return paths
 
 
+def current_dirty_paths(repo: Path) -> list[str]:
+    return sorted(_dirty_paths(resolve_repo(repo)))
+
+
 def _hash_path(repo: Path, relative: str) -> str:
     path = repo / relative
     if not path.exists():
@@ -113,3 +117,20 @@ def scope_violations(changed: Sequence[str], allowed: Sequence[str]) -> list[str
         return any(path == root or path.startswith(root.rstrip("/") + "/") for root in allowed)
 
     return sorted(path for path in changed if not permitted(path))
+
+
+def diff_fingerprint(repo: Path) -> str:
+    target = resolve_repo(repo)
+    digest = hashlib.sha256()
+    digest.update(git(target, "diff", "--binary", "HEAD", "--").encode())
+    untracked = [
+        path
+        for path in git(target, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+        if path
+    ]
+    for relative in sorted(untracked):
+        digest.update(relative.encode())
+        digest.update(b"\0")
+        digest.update((target / relative).read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()

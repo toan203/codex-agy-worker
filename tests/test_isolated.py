@@ -1,0 +1,160 @@
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "plugins" / "codex-agy-worker" / "scripts"
+RUNNER = SCRIPTS / "agy_worker.py"
+sys.path.insert(0, str(SCRIPTS))
+
+from agy_worker_lib.workflow import (  # noqa: E402
+    TargetMoved,
+    VerificationRequired,
+    WorkerConfig,
+    cleanup,
+    integrate,
+    record_verification,
+    start_isolated,
+)
+
+
+class IsolatedWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.repo_temp = tempfile.TemporaryDirectory()
+        self.worker_temp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.repo_temp.name)
+        self.git("init", "-b", "main")
+        self.git("config", "user.name", "Test User")
+        self.git("config", "user.email", "test@example.com")
+        (self.repo / "app.py").write_text("VALUE = 1\n")
+        self.git("add", "app.py")
+        self.git("commit", "-m", "initial")
+        self.starting_commit = self.git("rev-parse", "HEAD")
+        self.fake = ROOT / "tests" / "fake_agy.py"
+        self.fake.chmod(self.fake.stat().st_mode | stat.S_IXUSR)
+        self.config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="normal",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            worktree_root=Path(self.worker_temp.name),
+        )
+        self.old_changes = os.environ.get("FAKE_AGY_CHANGES")
+        os.environ["FAKE_AGY_CHANGES"] = json.dumps({"app.py": "VALUE = 2\n"})
+        self.manifests = []
+
+    def tearDown(self):
+        if self.old_changes is None:
+            os.environ.pop("FAKE_AGY_CHANGES", None)
+        else:
+            os.environ["FAKE_AGY_CHANGES"] = self.old_changes
+        for manifest_path in self.manifests:
+            manifest = json.loads(Path(manifest_path).read_text())
+            worker = Path(manifest["worker_worktree"])
+            if worker.exists():
+                subprocess.run(
+                    ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(worker)],
+                    capture_output=True,
+                )
+            subprocess.run(
+                ["git", "-C", str(self.repo), "branch", "-D", manifest["worker_branch"]],
+                capture_output=True,
+            )
+        self.worker_temp.cleanup()
+        self.repo_temp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def start(self):
+        manifest_path = start_isolated(
+            self.repo, ["app.py"], "Change the value", self.config
+        )
+        self.manifests.append(manifest_path)
+        return manifest_path, json.loads(Path(manifest_path).read_text())
+
+    def test_start_creates_uncommitted_worker_branch_and_worktree(self):
+        _, manifest = self.start()
+        self.assertTrue(Path(manifest["worker_worktree"]).is_dir())
+        self.assertTrue(manifest["worker_branch"].startswith("codex/agy/"))
+        worker_head = subprocess.run(
+            ["git", "-C", manifest["worker_worktree"], "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        self.assertEqual(worker_head, self.starting_commit)
+        self.assertEqual(manifest["status"], "needs_verification")
+        self.assertFalse(manifest["committed"])
+
+    def test_integration_requires_verification(self):
+        manifest_path, _ = self.start()
+        with self.assertRaises(VerificationRequired):
+            integrate(self.repo, Path(manifest_path).parent.name, "feat: worker change")
+
+    def test_target_movement_blocks_integration(self):
+        manifest_path, _ = self.start()
+        run_id = Path(manifest_path).parent.name
+        record_verification(self.repo, run_id, ["python3 -m unittest"], passed=True)
+        (self.repo / "other.txt").write_text("advance\n")
+        self.git("add", "other.txt")
+        self.git("commit", "-m", "advance target")
+        with self.assertRaises(TargetMoved):
+            integrate(self.repo, run_id, "feat: worker change")
+
+    def test_success_fast_forwards_then_cleans_worker(self):
+        manifest_path, manifest = self.start()
+        run_id = Path(manifest_path).parent.name
+        record_verification(self.repo, run_id, ["python3 -m unittest"], passed=True)
+        integrate(self.repo, run_id, "feat: worker change")
+        integrated = json.loads(Path(manifest_path).read_text())
+        self.assertTrue(integrated["integrated"])
+        self.assertEqual((self.repo / "app.py").read_text(), "VALUE = 2\n")
+        self.assertNotEqual(self.git("rev-parse", "HEAD"), self.starting_commit)
+        cleanup(self.repo, run_id)
+        cleaned = json.loads(Path(manifest_path).read_text())
+        self.assertTrue(cleaned["cleaned_up"])
+        self.assertFalse(Path(manifest["worker_worktree"]).exists())
+        branches = self.git("branch", "--list", manifest["worker_branch"])
+        self.assertEqual(branches, "")
+
+    def test_cli_routes_full_isolated_lifecycle(self):
+        env = os.environ.copy()
+        env["FAKE_AGY_CHANGES"] = json.dumps({"app.py": "VALUE = 2\n"})
+        started = subprocess.run(
+            [
+                sys.executable, str(RUNNER), "--agy-bin", str(self.fake),
+                "start", "--repo", str(self.repo), "--execution", "isolated",
+                "--allow", "app.py", "--prompt", "Change the value",
+                "--worktree-root", self.worker_temp.name,
+            ],
+            env=env, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(started.returncode, 0, started.stderr)
+        manifest_path = Path(started.stdout.strip())
+        self.manifests.append(manifest_path)
+        run_id = manifest_path.parent.name
+        for command in (
+            ["verify", run_id, "--repo", str(self.repo), "--passed", "--command", "python3 -m unittest"],
+            ["integrate", run_id, "--repo", str(self.repo), "--message", "feat: worker change"],
+            ["cleanup", run_id, "--repo", str(self.repo)],
+        ):
+            completed = subprocess.run(
+                [sys.executable, str(RUNNER), *command],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual((self.repo / "app.py").read_text(), "VALUE = 2\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

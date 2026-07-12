@@ -11,7 +11,15 @@ from pathlib import Path
 
 from agy_worker_lib.gitops import capture_baseline
 from agy_worker_lib.models import discover_models, probe_capabilities
-from agy_worker_lib.workflow import WorkerConfig, start_direct, start_review
+from agy_worker_lib.workflow import (
+    WorkerConfig,
+    cleanup,
+    integrate,
+    record_verification,
+    start_direct,
+    start_isolated,
+    start_review,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,18 +33,31 @@ def build_parser() -> argparse.ArgumentParser:
     models.add_argument("--json", action="store_true")
     start = subparsers.add_parser("start")
     start.add_argument("--repo", default=".")
-    start.add_argument("--execution", choices=("review", "direct"), required=True)
+    start.add_argument("--execution", choices=("review", "direct", "isolated"), required=True)
     start.add_argument("--allow", action="append", default=[])
     start.add_argument("--prompt", required=True)
     start.add_argument("--task-class", choices=("small", "normal", "complex"), default="normal")
     start.add_argument("--model")
     start.add_argument("--timeout", type=float, default=600)
     start.add_argument("--print-timeout", type=float, default=540)
+    start.add_argument("--worktree-root", type=Path)
     inspect = subparsers.add_parser("inspect")
     inspect.add_argument("run_id")
     inspect.add_argument("--repo", default=".")
     inspect.add_argument("--json", action="store_true")
     inspect.add_argument("--show-output", action="store_true")
+    verify = subparsers.add_parser("verify")
+    verify.add_argument("run_id")
+    verify.add_argument("--repo", default=".")
+    verify.add_argument("--passed", action="store_true")
+    verify.add_argument("--command", dest="verification_commands", action="append", default=[])
+    integrate_parser = subparsers.add_parser("integrate")
+    integrate_parser.add_argument("run_id")
+    integrate_parser.add_argument("--repo", default=".")
+    integrate_parser.add_argument("--message", required=True)
+    cleanup_parser = subparsers.add_parser("cleanup")
+    cleanup_parser.add_argument("run_id")
+    cleanup_parser.add_argument("--repo", default=".")
     return parser
 
 
@@ -97,12 +118,29 @@ def main() -> int:
             requested_model=args.model,
             timeout_seconds=args.timeout,
             print_timeout_seconds=args.print_timeout,
+            worktree_root=args.worktree_root,
         )
         if args.execution == "review":
             manifest = start_review(Path(args.repo), args.prompt, config)
-        else:
+        elif args.execution == "direct":
             manifest = start_direct(Path(args.repo), args.allow, args.prompt, config)
+        else:
+            manifest = start_isolated(Path(args.repo), args.allow, args.prompt, config)
         print(manifest)
+        return 0
+    if args.command == "verify":
+        record_verification(
+            Path(args.repo), args.run_id, args.verification_commands, args.passed
+        )
+        print(f"verified {args.run_id}")
+        return 0
+    if args.command == "integrate":
+        integrate(Path(args.repo), args.run_id, args.message)
+        print(f"integrated {args.run_id}")
+        return 0
+    if args.command == "cleanup":
+        cleanup(Path(args.repo), args.run_id)
+        print(f"cleaned {args.run_id}")
         return 0
     baseline = capture_baseline(Path(args.repo))
     manifest_path = (

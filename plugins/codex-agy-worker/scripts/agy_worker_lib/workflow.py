@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,7 +14,11 @@ from typing import Sequence
 from .gitops import (
     capture_baseline,
     changes_since,
+    current_dirty_paths,
+    diff_fingerprint,
+    git,
     normalize_allowed_paths,
+    resolve_repo,
     scope_violations,
 )
 from .models import discover_models, probe_capabilities, select_model
@@ -24,6 +30,14 @@ class UnsafeRepositoryState(RuntimeError):
     """Raised when delegation could overwrite or misattribute user work."""
 
 
+class VerificationRequired(RuntimeError):
+    """Raised when isolated work has not passed independent verification."""
+
+
+class TargetMoved(RuntimeError):
+    """Raised when the target branch no longer points to the recorded base."""
+
+
 @dataclass(frozen=True)
 class WorkerConfig:
     agy_bin: str = "agy"
@@ -31,6 +45,7 @@ class WorkerConfig:
     requested_model: str | None = None
     timeout_seconds: float = 600
     print_timeout_seconds: float = 540
+    worktree_root: Path | None = None
 
 
 def _now() -> str:
@@ -156,3 +171,205 @@ def start_direct(
     config: WorkerConfig,
 ) -> Path:
     return _start(repo, prompt, config, "direct", allowed_paths)
+
+
+def _load_manifest(repo: Path, run_id: str) -> tuple[Path, dict[str, object]]:
+    baseline = capture_baseline(repo)
+    path = (
+        baseline.git_common_dir
+        / "codex-agy-worker"
+        / "runs"
+        / run_id
+        / "manifest.json"
+    )
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
+def start_isolated(
+    repo_path: Path,
+    allowed_paths: Sequence[str],
+    prompt: str,
+    config: WorkerConfig,
+) -> Path:
+    target = capture_baseline(repo_path)
+    if not target.branch:
+        raise UnsafeRepositoryState("Isolated implementation requires a named target branch")
+    normalized_allowed = normalize_allowed_paths(target.repo, allowed_paths)
+    dirty_targets = [
+        path
+        for path in target.dirty_paths
+        if any(path == root or path.startswith(root.rstrip("/") + "/") for root in normalized_allowed)
+    ]
+    if dirty_targets:
+        raise UnsafeRepositoryState(
+            "Allowed target is already modified: " + ", ".join(dirty_targets)
+        )
+    capabilities = probe_capabilities(config.agy_bin)
+    if not all(
+        (
+            capabilities.has_print,
+            capabilities.has_print_timeout,
+            capabilities.has_model,
+            capabilities.has_mode,
+        )
+    ):
+        raise RuntimeError("Installed AGY lacks required non-interactive capabilities")
+    models = discover_models(config.agy_bin)
+    model = select_model(models, config.task_class, config.requested_model)
+    paths = RunPaths.create(target.git_common_dir, _run_id())
+    run_id = paths.root.name
+    worker_branch = f"codex/agy/worker-{run_id}"
+    root = config.worktree_root or (
+        Path(tempfile.gettempdir())
+        / "codex-agy-worker"
+        / hashlib.sha256(str(target.git_common_dir).encode()).hexdigest()[:12]
+    )
+    worker = root / run_id
+    worker.parent.mkdir(parents=True, exist_ok=True)
+    git(
+        target.repo,
+        "worktree",
+        "add",
+        "-b",
+        worker_branch,
+        str(worker),
+        target.commit,
+    )
+    worker_baseline = capture_baseline(worker)
+    paths.prompt.write_text(prompt, encoding="utf-8")
+    manifest: dict[str, object] = {
+        "schema_version": 1,
+        "run_id": run_id,
+        "status": "running",
+        "execution_mode": "isolated",
+        "repository": str(target.repo),
+        "target_worktree": str(target.repo),
+        "worker_worktree": str(worker),
+        "git_common_dir": str(target.git_common_dir),
+        "target_branch": target.branch,
+        "worker_branch": worker_branch,
+        "starting_commit": target.commit,
+        "target_dirty_paths": list(target.dirty_paths),
+        "target_dirty_hashes": target.path_hashes,
+        "allowed_paths": normalized_allowed,
+        "selected_model": model,
+        "discovered_models": models,
+        "fallback": None,
+        "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+        "prompt_path": str(paths.prompt),
+        "stdout_path": str(paths.stdout),
+        "stderr_path": str(paths.stderr),
+        "started_at": _now(),
+        "committed": False,
+        "integrated": False,
+        "cleaned_up": False,
+        "verification": None,
+    }
+    write_manifest(paths.manifest, manifest)
+    command = build_agy_command(
+        config.agy_bin,
+        model,
+        "accept-edits",
+        prompt,
+        config.print_timeout_seconds,
+        sandbox=capabilities.has_sandbox,
+    )
+    result = run_agy(command, paths, config.timeout_seconds, cwd=worker)
+    changed = changes_since(worker_baseline, worker)
+    violations = scope_violations(changed, normalized_allowed)
+    failed = result.exit_code != 0 or result.timed_out or result.empty_stdout
+    status = "failed" if failed else "unsafe" if violations else "needs_verification"
+    manifest.update(
+        {
+            "status": status,
+            "finished_at": _now(),
+            "exit_code": result.exit_code,
+            "timed_out": result.timed_out,
+            "interrupted": result.interrupted,
+            "empty_stdout": result.empty_stdout,
+            "duration_seconds": result.duration_seconds,
+            "termination_reason": result.termination_reason,
+            "changed_paths": changed,
+            "scope_violations": violations,
+        }
+    )
+    write_manifest(paths.manifest, manifest)
+    return paths.manifest
+
+
+def record_verification(
+    repo: Path, run_id: str, commands: Sequence[str], passed: bool
+) -> None:
+    manifest_path, manifest = _load_manifest(repo, run_id)
+    if manifest.get("execution_mode") != "isolated":
+        raise VerificationRequired("Verification recording is only for isolated runs")
+    if manifest.get("status") != "needs_verification" or not passed or not commands:
+        raise VerificationRequired("A passing independent verification is required")
+    worker = Path(str(manifest["worker_worktree"]))
+    manifest["verification"] = {
+        "passed": True,
+        "commands": list(commands),
+        "diff_fingerprint": diff_fingerprint(worker),
+        "recorded_at": _now(),
+    }
+    manifest["status"] = "verified"
+    write_manifest(manifest_path, manifest)
+
+
+def integrate(repo: Path, run_id: str, commit_message: str) -> None:
+    manifest_path, manifest = _load_manifest(repo, run_id)
+    verification = manifest.get("verification")
+    if manifest.get("status") != "verified" or not isinstance(verification, dict):
+        raise VerificationRequired("Run has not passed independent verification")
+    target = resolve_repo(Path(str(manifest["target_worktree"])))
+    worker = Path(str(manifest["worker_worktree"]))
+    target_ref = git(
+        target, "rev-parse", f"refs/heads/{manifest['target_branch']}"
+    ).strip()
+    if target_ref != manifest["starting_commit"]:
+        raise TargetMoved("Target branch moved after the worker was created")
+    current_target = capture_baseline(target)
+    if (
+        list(current_target.dirty_paths) != manifest.get("target_dirty_paths")
+        or current_target.path_hashes != manifest.get("target_dirty_hashes")
+    ):
+        raise TargetMoved("Target worktree changed after the worker was created")
+    changed = current_dirty_paths(worker)
+    violations = scope_violations(changed, list(manifest["allowed_paths"]))
+    if violations:
+        raise UnsafeRepositoryState(
+            "Worker contains out-of-scope changes: " + ", ".join(violations)
+        )
+    if not changed:
+        raise UnsafeRepositoryState("Worker contains no changes to integrate")
+    if diff_fingerprint(worker) != verification.get("diff_fingerprint"):
+        raise VerificationRequired("Worker diff changed after verification")
+    git(worker, "add", "-A", "--", *list(manifest["allowed_paths"]))
+    git(worker, "commit", "-m", commit_message)
+    worker_commit = git(worker, "rev-parse", "HEAD").strip()
+    git(target, "merge", "--ff-only", str(manifest["worker_branch"]))
+    manifest.update(
+        {
+            "status": "integrated",
+            "committed": True,
+            "integrated": True,
+            "worker_commit": worker_commit,
+            "commit_message": commit_message,
+            "integrated_at": _now(),
+        }
+    )
+    write_manifest(manifest_path, manifest)
+
+
+def cleanup(repo: Path, run_id: str) -> None:
+    manifest_path, manifest = _load_manifest(repo, run_id)
+    if not manifest.get("integrated"):
+        raise UnsafeRepositoryState("Only integrated runs may be cleaned up automatically")
+    target = resolve_repo(Path(str(manifest["target_worktree"])))
+    worker = str(manifest["worker_worktree"])
+    git(target, "worktree", "remove", worker)
+    git(target, "branch", "-d", str(manifest["worker_branch"]))
+    manifest.update(
+        {"status": "completed", "cleaned_up": True, "cleaned_up_at": _now()}
+    )
+    write_manifest(manifest_path, manifest)
