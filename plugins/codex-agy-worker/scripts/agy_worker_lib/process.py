@@ -146,14 +146,14 @@ args = sys.argv[1:]
 if name in {"gh", "glab"}:
     print(f"{name} blocked by codex-agy-worker: remote operations are disabled", file=sys.stderr)
     raise SystemExit(97)
+if args in (["--version"], ["--help"], ["-h"]):
+    os.execv(REAL_GIT, [REAL_GIT, *args])
 
 safe = {"status", "diff", "log", "show", "grep", "ls-files", "rev-parse", "describe", "blame", "cat-file", "merge-base"}
 i = 0
 subcommand = None
 while i < len(args):
     arg = args[i]
-    if arg in {"--version", "--help", "-h"}:
-        os.execv(REAL_GIT, [REAL_GIT, *args])
     if arg in {"-c", "--config-env"}:
         print(f"git {arg} blocked by codex-agy-worker: config injection is disabled", file=sys.stderr)
         raise SystemExit(97)
@@ -183,6 +183,16 @@ while i < len(args):
 if subcommand not in safe:
     print(f"git {subcommand or '<unknown>'} blocked by codex-agy-worker read-only Git guard", file=sys.stderr)
     raise SystemExit(97)
+for arg in args:
+    dangerous = arg in {"--ext-diff", "--textconv"}
+    if subcommand == "grep":
+        dangerous = dangerous or arg == "-O" or arg.startswith("-O") or arg == "--open-files-in-pager" or arg.startswith("--open-files-in-pager=")
+    if dangerous:
+        print(f"git {subcommand} {arg} blocked by codex-agy-worker: command execution hook is disabled", file=sys.stderr)
+        raise SystemExit(97)
+os.environ["GIT_PAGER"] = "cat"
+os.environ["PAGER"] = "cat"
+os.environ.pop("GIT_EXTERNAL_DIFF", None)
 os.execv(REAL_GIT, [REAL_GIT, *args])
 """,
         encoding="utf-8",

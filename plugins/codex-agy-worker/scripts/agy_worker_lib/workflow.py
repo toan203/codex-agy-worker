@@ -452,8 +452,10 @@ def start_isolated(
     paths = RunPaths.create(target.git_common_dir, _run_id())
     run_id = paths.root.name
     worker_branch = f"codex/agy/worker-{run_id}"
-    root = config.worktree_root or (
-        Path(tempfile.gettempdir())
+    root = (
+        config.worktree_root.resolve()
+        if config.worktree_root is not None
+        else Path(tempfile.gettempdir())
         / "codex-agy-worker"
         / hashlib.sha256(str(target.git_common_dir).encode()).hexdigest()[:12]
     )
@@ -591,6 +593,8 @@ def integrate(repo: Path, run_id: str, commit_message: str) -> None:
     if target_ref != manifest["starting_commit"]:
         raise TargetMoved("Target branch moved after the worker was created")
     current_target = capture_baseline(target)
+    if current_target.branch != manifest["target_branch"]:
+        raise TargetMoved("Target worktree is no longer on the recorded branch")
     if (
         list(current_target.dirty_paths) != manifest.get("target_dirty_paths")
         or current_target.path_hashes != manifest.get("target_dirty_hashes")

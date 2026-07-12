@@ -53,6 +53,13 @@ class ProcessTests(unittest.TestCase):
         self.assertLess(result.duration_seconds, 7)
 
     def test_command_guards_allow_git_inspection_and_block_remote_writes(self):
+        subprocess.run(["git", "init", "-q", self.temp.name], check=True)
+        subprocess.run(["git", "-C", self.temp.name, "config", "user.name", "Test"], check=True)
+        subprocess.run(["git", "-C", self.temp.name, "config", "user.email", "test@example.invalid"], check=True)
+        tracked = Path(self.temp.name) / "tracked.txt"
+        tracked.write_text("needle\n")
+        subprocess.run(["git", "-C", self.temp.name, "add", "tracked.txt"], check=True)
+        subprocess.run(["git", "-C", self.temp.name, "commit", "-qm", "base"], check=True)
         os.environ["AGY_WORKER_TEST_SECRET_TOKEN"] = "must-not-leak"
         try:
             env = create_command_guards(self.paths, Path(self.temp.name))
@@ -87,6 +94,28 @@ class ProcessTests(unittest.TestCase):
                 [command, "repo", "create"], env=env, check=False, capture_output=True, text=True
             )
             self.assertEqual(remote_cli.returncode, 97)
+
+        marker = Path(self.temp.name) / "pager-marker"
+        pager = f"sh -c 'touch {marker}'"
+        for option in (
+            f"--open-files-in-pager={pager}",
+            f"-O{pager}",
+        ):
+            attempted = subprocess.run(
+                ["git", "-C", self.temp.name, "grep", option, "needle"],
+                env=env, check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(attempted.returncode, 97, attempted.stderr)
+            self.assertFalse(marker.exists())
+
+        for command in (
+            ["git", "-C", self.temp.name, "diff", "--ext-diff"],
+            ["git", "-C", self.temp.name, "show", "--textconv", "HEAD"],
+        ):
+            attempted = subprocess.run(
+                command, env=env, check=False, capture_output=True, text=True
+            )
+            self.assertEqual(attempted.returncode, 97, attempted.stderr)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,10 @@ class GitOperationError(RuntimeError):
     """Raised when a required Git invariant cannot be established."""
 
 
+class UnsupportedDirtyPath(GitOperationError):
+    """Raised when Git reports a directory whose contents cannot be verified."""
+
+
 @dataclass(frozen=True)
 class GitBaseline:
     repo: Path
@@ -117,7 +121,12 @@ def normalize_allowed_paths(repo: Path, paths: Sequence[str]) -> list[str]:
 
 def scope_violations(changed: Sequence[str], allowed: Sequence[str]) -> list[str]:
     def permitted(path: str) -> bool:
-        return any(path == root or path.startswith(root.rstrip("/") + "/") for root in allowed)
+        return any(
+            root == "."
+            or path == root
+            or path.startswith(root.rstrip("/") + "/")
+            for root in allowed
+        )
 
     return sorted(path for path in changed if not permitted(path))
 
@@ -125,20 +134,26 @@ def scope_violations(changed: Sequence[str], allowed: Sequence[str]) -> list[str
 def diff_fingerprint(repo: Path) -> str:
     target = resolve_repo(repo)
     digest = hashlib.sha256()
-    digest.update(git(target, "diff", "--binary", "HEAD", "--").encode())
-    untracked = [
-        path
-        for path in git(target, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
-        if path
-    ]
-    for relative in sorted(untracked):
+    for relative in sorted(_dirty_paths(target)):
         path = target / relative
         digest.update(relative.encode())
         digest.update(b"\0")
         if path.is_symlink():
+            digest.update(b"L\0")
             digest.update(os.readlink(path).encode())
+        elif not path.exists():
+            digest.update(b"D\0")
+        elif path.is_dir():
+            raise UnsupportedDirtyPath(
+                f"Dirty path is an unsupported directory entry: {relative}"
+            )
         else:
-            digest.update(path.read_bytes())
+            digest.update(b"F\0")
+            executable = bool(path.stat().st_mode & 0o111)
+            digest.update(b"1\0" if executable else b"0\0")
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
         digest.update(b"\0")
     return digest.hexdigest()
 

@@ -23,7 +23,11 @@ from agy_worker_lib.workflow import (  # noqa: E402
     record_verification,
     start_isolated,
 )
-from agy_worker_lib.gitops import diff_fingerprint  # noqa: E402
+from agy_worker_lib.gitops import (  # noqa: E402
+    UnsupportedDirtyPath,
+    diff_fingerprint,
+    scope_violations,
+)
 
 
 class IsolatedWorkflowTests(unittest.TestCase):
@@ -144,6 +148,60 @@ class IsolatedWorkflowTests(unittest.TestCase):
     def test_diff_fingerprint_hashes_symlink_itself_not_external_target(self):
         (self.repo / "link").symlink_to("/definitely/missing/external-secret")
         self.assertRegex(diff_fingerprint(self.repo), r"^[0-9a-f]{64}$")
+
+    def test_diff_fingerprint_is_stable_when_new_file_is_staged(self):
+        (self.repo / "new.py").write_text("VALUE = 2\n")
+        before = diff_fingerprint(self.repo)
+        self.git("add", "new.py")
+        self.assertEqual(diff_fingerprint(self.repo), before)
+
+    def test_diff_fingerprint_rejects_nested_repository(self):
+        nested = self.repo / "nested"
+        nested.mkdir()
+        subprocess.run(["git", "init", "-q", str(nested)], check=True)
+        (nested / "file.txt").write_text("nested\n")
+        with self.assertRaisesRegex(UnsupportedDirtyPath, "nested"):
+            diff_fingerprint(self.repo)
+
+    def test_repository_root_scope_allows_every_changed_path(self):
+        self.assertEqual(scope_violations(["app.py", "src/other.py"], ["."]), [])
+
+    def test_relative_worktree_root_is_resolved_once(self):
+        relative_root = Path(os.path.relpath(self.worker_temp.name, Path.cwd()))
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="normal",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            worktree_root=relative_root,
+        )
+        manifest_path = start_isolated(
+            self.repo, ["app.py"], "Change the value", config
+        )
+        self.manifests.append(manifest_path)
+        manifest = json.loads(Path(manifest_path).read_text())
+        self.assertTrue(Path(manifest["worker_worktree"]).is_absolute())
+        self.assertEqual(Path(manifest["worker_worktree"]).parent, Path(self.worker_temp.name).resolve())
+
+    def test_new_file_integrates_after_verification(self):
+        os.environ["FAKE_AGY_CHANGES"] = json.dumps({"new.py": "VALUE = 2\n"})
+        manifest_path = start_isolated(
+            self.repo, ["new.py"], "Create a new file", self.config
+        )
+        self.manifests.append(manifest_path)
+        run_id = Path(manifest_path).parent.name
+        record_verification(self.repo, run_id, ["python3 -m unittest"], passed=True)
+        integrate(self.repo, run_id, "feat: add new file")
+        self.assertEqual((self.repo / "new.py").read_text(), "VALUE = 2\n")
+
+    def test_active_branch_change_blocks_integration(self):
+        manifest_path, _ = self.start()
+        run_id = Path(manifest_path).parent.name
+        record_verification(self.repo, run_id, ["python3 -m unittest"], passed=True)
+        self.git("switch", "-c", "other", self.starting_commit)
+        with self.assertRaises(TargetMoved):
+            integrate(self.repo, run_id, "feat: worker change")
+        self.assertEqual(self.git("rev-parse", "main"), self.starting_commit)
 
     def test_force_failed_cleanup_removes_preserved_worker(self):
         manifest_path, manifest = self.start()
