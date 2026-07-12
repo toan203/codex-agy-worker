@@ -1,0 +1,75 @@
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "codex-agy-worker" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+from agy_worker_lib.models import (  # noqa: E402
+    ModelSelectionError,
+    discover_models,
+    probe_capabilities,
+    select_model,
+)
+
+
+MODELS = [
+    "Gemini 3.5 Flash (High)",
+    "Gemini 3.1 Pro (High)",
+    "Claude Sonnet 4.6 (Thinking)",
+    "Claude Opus 4.6 (Thinking)",
+]
+
+
+class ModelTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = Path(__file__).with_name("fake_agy.py")
+        self.fake.chmod(self.fake.stat().st_mode | stat.S_IXUSR)
+
+    def test_discovers_models_from_current_cli_output(self):
+        old = os.environ.get("FAKE_AGY_MODELS")
+        os.environ["FAKE_AGY_MODELS"] = "\n".join(MODELS)
+        try:
+            self.assertEqual(discover_models(str(self.fake)), MODELS)
+        finally:
+            if old is None:
+                os.environ.pop("FAKE_AGY_MODELS", None)
+            else:
+                os.environ["FAKE_AGY_MODELS"] = old
+
+    def test_small_task_prefers_flash_high(self):
+        self.assertEqual(select_model(MODELS, "small", None), MODELS[0])
+
+    def test_normal_task_prefers_sonnet_thinking(self):
+        self.assertEqual(select_model(MODELS, "normal", None), MODELS[2])
+
+    def test_complex_task_prefers_opus_thinking(self):
+        self.assertEqual(select_model(MODELS, "complex", None), MODELS[3])
+
+    def test_never_automatically_selects_medium(self):
+        with self.assertRaisesRegex(ModelSelectionError, "No High or Thinking"):
+            select_model(["Gemini 3.5 Flash (Medium)"], "small", None)
+
+    def test_requested_current_model_wins(self):
+        self.assertEqual(select_model(MODELS, "normal", MODELS[1]), MODELS[1])
+
+    def test_requested_missing_model_fails(self):
+        with self.assertRaisesRegex(ModelSelectionError, "unavailable"):
+            select_model(MODELS, "normal", "Future Model (High)")
+
+    def test_probe_requires_current_print_contract(self):
+        capabilities = probe_capabilities(str(self.fake))
+        self.assertEqual(capabilities.version, "1.1.1")
+        self.assertTrue(capabilities.has_print)
+        self.assertTrue(capabilities.has_print_timeout)
+        self.assertTrue(capabilities.has_model)
+        self.assertTrue(capabilities.has_mode)
+        self.assertTrue(capabilities.has_sandbox)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,18 @@
+{
+  "name": "codex-agy-worker",
+  "version": "0.1.0",
+  "description": "Codex Agy Worker plugin",
+  "author": {
+    "name": "Local developer"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Codex Agy Worker",
+    "shortDescription": "Use Codex Agy Worker in Codex.",
+    "longDescription": "Codex Agy Worker adds a local Codex plugin scaffold.",
+    "developerName": "Local developer",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": "Help me use Codex Agy Worker."
+  }
+}
