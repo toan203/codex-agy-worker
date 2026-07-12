@@ -22,7 +22,7 @@ from .gitops import (
     scope_violations,
 )
 from .models import discover_models, probe_capabilities, select_model
-from .process import build_agy_command, run_agy
+from .process import build_agy_command, create_command_guards, run_agy
 from .state import RunPaths, write_manifest
 
 
@@ -55,6 +55,46 @@ def _now() -> str:
 def _run_id() -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return f"{stamp}-{secrets.token_hex(4)}"
+
+
+def build_worker_prompt(
+    user_prompt: str, execution_mode: str, allowed_paths: Sequence[str]
+) -> str:
+    lines = [
+        "Task:",
+        user_prompt.strip(),
+        "",
+        "Execution contract:",
+        "- Read and follow repository-local instructions before acting.",
+        "- Do not push or perform any other remote write.",
+        "- Do not commit, merge, or create pull requests.",
+        "- Do not use git, gh, or glab to mutate repository or remote state.",
+    ]
+    if execution_mode == "review":
+        lines.extend(
+            [
+                "- Review only. Do not modify files or run write commands.",
+                "- Return concrete findings with paths and evidence.",
+                "- Use installed skills selectively for review quality; do not run brainstorming or create process documentation.",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "- Treat this as an already-approved bounded worker task, not a new product or design project.",
+                "- Use installed skills selectively for TDD, systematic debugging, and verification.",
+                "- Do not run brainstorming or restart requirements discovery.",
+                "- Do not write a PRD, design spec, implementation plan, or process documentation unless the task explicitly requests that artifact.",
+                "- Use test-driven development for behavior changes: reproduce the failure first, make the smallest fix, then run focused tests.",
+                "- Edit only these allowed paths: " + ", ".join(allowed_paths),
+                "- Report files changed and tests run. Do not claim completion when tests fail.",
+            ]
+        )
+        if execution_mode == "direct":
+            lines.append("- Make the smallest viable patch; do not produce planning documents or broad refactors.")
+        else:
+            lines.append("- Think through the steps briefly, but keep planning in the response and do not create planning files.")
+    return "\n".join(lines) + "\n"
 
 
 def _start(
@@ -93,7 +133,8 @@ def _start(
     models = discover_models(config.agy_bin)
     model = select_model(models, config.task_class, config.requested_model)
     paths = RunPaths.create(baseline.git_common_dir, _run_id())
-    paths.prompt.write_text(prompt, encoding="utf-8")
+    delegated_prompt = build_worker_prompt(prompt, execution_mode, normalized_allowed)
+    paths.prompt.write_text(delegated_prompt, encoding="utf-8")
     manifest: dict[str, object] = {
         "schema_version": 1,
         "run_id": paths.root.name,
@@ -107,7 +148,8 @@ def _start(
         "selected_model": model,
         "discovered_models": models,
         "fallback": None,
-        "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+        "prompt_sha256": hashlib.sha256(delegated_prompt.encode()).hexdigest(),
+        "user_prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
         "prompt_path": str(paths.prompt),
         "stdout_path": str(paths.stdout),
         "stderr_path": str(paths.stderr),
@@ -122,11 +164,17 @@ def _start(
         config.agy_bin,
         model,
         agy_mode,
-        prompt,
+        delegated_prompt,
         config.print_timeout_seconds,
         sandbox=capabilities.has_sandbox,
     )
-    result = run_agy(command, paths, config.timeout_seconds, cwd=baseline.repo)
+    result = run_agy(
+        command,
+        paths,
+        config.timeout_seconds,
+        cwd=baseline.repo,
+        env=create_command_guards(paths),
+    )
     changed = changes_since(baseline)
     violations = (
         scope_violations(changed, normalized_allowed)
@@ -236,7 +284,8 @@ def start_isolated(
         target.commit,
     )
     worker_baseline = capture_baseline(worker)
-    paths.prompt.write_text(prompt, encoding="utf-8")
+    delegated_prompt = build_worker_prompt(prompt, "isolated", normalized_allowed)
+    paths.prompt.write_text(delegated_prompt, encoding="utf-8")
     manifest: dict[str, object] = {
         "schema_version": 1,
         "run_id": run_id,
@@ -255,7 +304,8 @@ def start_isolated(
         "selected_model": model,
         "discovered_models": models,
         "fallback": None,
-        "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+        "prompt_sha256": hashlib.sha256(delegated_prompt.encode()).hexdigest(),
+        "user_prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
         "prompt_path": str(paths.prompt),
         "stdout_path": str(paths.stdout),
         "stderr_path": str(paths.stderr),
@@ -270,11 +320,17 @@ def start_isolated(
         config.agy_bin,
         model,
         "accept-edits",
-        prompt,
+        delegated_prompt,
         config.print_timeout_seconds,
         sandbox=capabilities.has_sandbox,
     )
-    result = run_agy(command, paths, config.timeout_seconds, cwd=worker)
+    result = run_agy(
+        command,
+        paths,
+        config.timeout_seconds,
+        cwd=worker,
+        env=create_command_guards(paths),
+    )
     changed = changes_since(worker_baseline, worker)
     violations = scope_violations(changed, normalized_allowed)
     failed = result.exit_code != 0 or result.timed_out or result.empty_stdout

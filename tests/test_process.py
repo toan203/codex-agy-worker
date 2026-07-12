@@ -1,4 +1,5 @@
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "plugins" / "codex-agy-worker" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from agy_worker_lib.process import run_agy  # noqa: E402
+from agy_worker_lib.process import create_command_guards, run_agy  # noqa: E402
 from agy_worker_lib.state import RunPaths  # noqa: E402
 
 
@@ -49,6 +50,24 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(result.termination_reason, "timeout")
         self.assertIn("started", self.paths.stdout.read_text())
         self.assertLess(result.duration_seconds, 7)
+
+    def test_command_guards_allow_git_inspection_and_block_remote_writes(self):
+        env = create_command_guards(self.paths)
+        status = subprocess.run(
+            ["git", "--version"], env=env, check=False, capture_output=True, text=True
+        )
+        self.assertEqual(status.returncode, 0, status.stderr)
+        blocked = subprocess.run(
+            ["git", "-C", self.temp.name, "push", "origin", "main"],
+            env=env, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(blocked.returncode, 97)
+        self.assertIn("blocked", blocked.stderr.lower())
+        for command in ("gh", "glab"):
+            remote_cli = subprocess.run(
+                [command, "repo", "create"], env=env, check=False, capture_output=True, text=True
+            )
+            self.assertEqual(remote_cli.returncode, 97)
 
 
 if __name__ == "__main__":

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from .state import RunPaths
 
@@ -46,6 +47,7 @@ def run_agy(
     paths: RunPaths,
     timeout_seconds: float,
     cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> RunResult:
     started = time.monotonic()
     timed_out = False
@@ -59,6 +61,7 @@ def run_agy(
             stderr=stderr,
             start_new_session=True,
             cwd=cwd,
+            env=dict(env) if env is not None else None,
         )
         try:
             process.wait(timeout=timeout_seconds)
@@ -108,3 +111,63 @@ def build_agy_command(
         ["--print", prompt, "--print-timeout", format_duration(print_timeout_seconds)]
     )
     return command
+
+
+def create_command_guards(paths: RunPaths) -> dict[str, str]:
+    real_git = shutil.which("git")
+    if real_git is None:
+        raise RuntimeError("git was not found on PATH")
+    guard_bin = paths.root / "guard-bin"
+    guard_bin.mkdir(mode=0o700)
+    guard = guard_bin / "command-guard.py"
+    guard.write_text(
+        """#!/usr/bin/env python3
+import os
+import sys
+
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+if name in {"gh", "glab"}:
+    print(f"{name} blocked by codex-agy-worker: remote operations are disabled", file=sys.stderr)
+    raise SystemExit(97)
+
+safe = {"status", "diff", "log", "show", "grep", "ls-files", "rev-parse", "describe", "blame", "cat-file", "merge-base"}
+i = 0
+subcommand = None
+while i < len(args):
+    arg = args[i]
+    if arg in {"--version", "--help", "-h"}:
+        os.execv(os.environ["AGY_WORKER_REAL_GIT"], [os.environ["AGY_WORKER_REAL_GIT"], *args])
+    if arg in {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}:
+        i += 2
+        continue
+    if arg.startswith(("--git-dir=", "--work-tree=", "--namespace=", "--config-env=")):
+        i += 1
+        continue
+    if arg == "--":
+        i += 1
+        continue
+    if arg.startswith("-"):
+        i += 1
+        continue
+    subcommand = arg
+    break
+if subcommand not in safe:
+    print(f"git {subcommand or '<unknown>'} blocked by codex-agy-worker read-only Git guard", file=sys.stderr)
+    raise SystemExit(97)
+os.execv(os.environ["AGY_WORKER_REAL_GIT"], [os.environ["AGY_WORKER_REAL_GIT"], *args])
+""",
+        encoding="utf-8",
+    )
+    guard.chmod(0o700)
+    for name in ("git", "gh", "glab"):
+        (guard_bin / name).symlink_to(guard.name)
+    env = os.environ.copy()
+    env.update(
+        {
+            "AGY_WORKER_REAL_GIT": real_git,
+            "GIT_TERMINAL_PROMPT": "0",
+            "PATH": str(guard_bin) + os.pathsep + env.get("PATH", ""),
+        }
+    )
+    return env

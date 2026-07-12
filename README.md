@@ -13,6 +13,7 @@ Codex remains in control: it chooses a live High/Thinking model, bounds the task
 - Separate stdout/stderr artifacts and an external process timeout.
 - File-backed JSON manifests for inspection and recovery.
 - Verification-gated, fast-forward-only integration and safe cleanup.
+- Read-only Git command guards that block AGY from committing, merging, pushing, or using GitHub/GitLab CLIs.
 
 ## Requirements
 
@@ -73,6 +74,8 @@ python3 plugins/codex-agy-worker/scripts/agy_worker.py --help
 
 The runner calls `agy models` for each run. Codex automatically chooses only a currently listed High or Thinking model, based on whether the task is small, normal, or complex. A user may explicitly choose any currently available model. The runner does not silently downgrade to Medium or Low.
 
+AGY may have its own skills installed. The delegated prompt tells it to use execution-focused skills such as TDD, systematic debugging, and verification, while skipping a new brainstorming/PRD/spec/plan cycle for an already-approved worker task. Process documents are created only when the delegated task explicitly asks for them.
+
 ## Run artifacts
 
 Run state is stored outside tracked project files:
@@ -90,6 +93,7 @@ Large AGY responses remain file-backed until Codex needs them. Empty stdout, tim
 ## Safety boundaries
 
 - The plugin never adds `--dangerously-skip-permissions`.
+- AGY receives a guarded `PATH`: local read-only Git inspection is allowed, while Git mutations and `gh`/`glab` commands are blocked. The supervising runner performs verified commit, fast-forward, and cleanup operations outside that guard.
 - AGY's mode and sandbox flags are defense in depth, not an operating-system security boundary.
 - Review findings and claimed test results are untrusted until Codex verifies them.
 - The runner never automatically reverts user changes, rebases verified work, resolves conflicts, pushes branches, or deletes failed workers.

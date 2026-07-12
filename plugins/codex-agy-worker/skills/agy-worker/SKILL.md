@@ -45,6 +45,8 @@ Include the objective, acceptance criteria, allowed paths, required checks, and 
 
 The runner passes the prompt as one argument and stores it as an artifact. Prefer a concise contract over copying repository contents into the prompt.
 
+Treat implementation as an already-approved worker task. Tell AGY to use installed skills selectively for TDD, systematic debugging, and verification, but not to restart brainstorming or create a PRD, design spec, implementation plan, or process documentation unless the task explicitly requests that artifact. Direct mode requires the smallest viable patch; isolated mode may reason through a brief plan in its response without creating planning files.
+
 ## Start a review
 
 ```bash
@@ -121,6 +123,7 @@ Keep failed, cancelled, unsafe, conflicted, or unverified runs for inspection. N
 ## Safety rules
 
 - Never pass `--dangerously-skip-permissions`.
+- Keep the runner's read-only Git and remote-CLI command guards enabled for every AGY invocation.
 - Never accept an empty successful stdout response as approval.
 - Never treat AGY's statement that tests passed as independent verification.
 - Never integrate out-of-scope changes.

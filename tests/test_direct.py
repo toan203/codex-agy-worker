@@ -99,6 +99,14 @@ class DirectWorkflowTests(unittest.TestCase):
         self.assertEqual(manifest["status"], "needs_verification")
         self.assertEqual(manifest["execution_mode"], "direct")
         self.assertFalse(manifest["committed"])
+        delegated_prompt = Path(manifest["prompt_path"]).read_text()
+        self.assertIn("Use test-driven development", delegated_prompt)
+        self.assertIn("Do not push", delegated_prompt)
+        self.assertIn("already-approved bounded worker task", delegated_prompt)
+        self.assertIn("Use installed skills selectively", delegated_prompt)
+        self.assertIn("Do not run brainstorming", delegated_prompt)
+        self.assertIn("Do not write a PRD", delegated_prompt)
+        self.assertIn("Make the change", delegated_prompt)
 
     def test_review_fails_if_repository_changes(self):
         self.set_changes({"unexpected.txt": "bad\n"})
