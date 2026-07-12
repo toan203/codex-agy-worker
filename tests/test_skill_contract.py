@@ -22,6 +22,16 @@ class SkillContractTests(unittest.TestCase):
             "fast-forward",
             "cleanup",
             "--dangerously-skip-permissions",
+            "Gemini Flash High",
+            "Opus Thinking",
+            "Sonnet is explicit-only",
+            "Medium and Low",
+            "recorded target branch",
+            "canonical fingerprint",
+            "nested Git repository",
+            "at most three",
+            "main AGY",
+            "user opt-in",
         )
         for phrase in required_phrases:
             self.assertIn(phrase, text)

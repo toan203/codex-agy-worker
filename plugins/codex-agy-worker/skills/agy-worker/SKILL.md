@@ -31,13 +31,17 @@ Use direct mode only when allowed paths are explicit, verification is quick, and
 
 ## Discover and select a model
 
-Run `agy models` through `doctor` or the runner for every new run. Do not rely on model names remembered from earlier tasks. Let the runner select only a High or Thinking model:
+Run `agy models` through `doctor` or the runner for every new run. Do not rely on versioned model names remembered from earlier tasks. Automatic selection uses only these live categories:
 
-- `small`: quick review or localized direct patch;
-- `normal`: normal review or implementation;
-- `complex`: security, architecture, difficult debugging, or a retry after an inadequate result.
+Only High or Thinking models are eligible.
 
-Pass `--model "exact live model name"` only when the user explicitly selects a currently available model. Do not silently fall back to Medium or Low.
+- `small`: Gemini Flash High;
+- `normal`: Gemini Flash High;
+- `complex`: Opus Thinking, then Gemini Pro High or Gemini Flash High if Opus is not live.
+
+Sonnet is explicit-only: use it only when the user selects its exact currently available Thinking name. Reject Medium and Low even when requested.
+
+After a nonzero model failure before any workspace change, let the runner follow its live ranked chain: Opus or Sonnet to Gemini Pro High to Gemini Flash High; Gemini Pro High to Gemini Flash High. Never retry after a timeout, interruption, guard violation, or workspace mutation. Opus and Sonnet share a quota pool, so an Opus quota failure also skips Sonnet; a Gemini Pro quota failure may still try Flash. Inspect `attempts` and `skipped_models` in the manifest rather than trusting a fallback summary.
 
 ## Construct a bounded prompt
 
@@ -47,7 +51,9 @@ The runner passes the prompt as one argument and stores it as an artifact. Prefe
 
 Treat implementation as an already-approved worker task. Tell AGY to use installed skills selectively for TDD, systematic debugging, and verification, but not to restart brainstorming or create a PRD, design spec, implementation plan, or process documentation unless the task explicitly requests that artifact. Direct mode requires the smallest viable patch; isolated mode may reason through a brief plan in its response without creating planning files.
 
-Keep one AGY process as one worker. Do not let AGY spawn subagents or delegate further unless the user explicitly asks Codex for a multi-worker review.
+Keep one AGY process as one worker by default. AGY-internal subagents require user opt-in plus a Codex decision that an isolated implementation is heavy, independently partitionable, low-overlap, bounded, and independently verifiable. Never enable them for review or direct execution.
+
+When eligible, pass `--subagents-user-opt-in --allow-subagents --subagents-reason "concise reason"`. The runner selects Gemini Flash High unless the user chose another approved live model. The prompt permits the main AGY process to manage at most three internal subagents, forbids nested delegation, and keeps all work in the same isolated worktree and scope. Codex controls the main AGY model; AGY controls internal roles and any per-subagent model or reasoning choices its current capabilities support. Codex still reviews and verifies the combined final diff as one worker output.
 
 ## Start a review
 
@@ -113,6 +119,8 @@ Integration is fast-forward only. After successful integration, remove the worke
 python3 "$runner" cleanup RUN_ID --repo /absolute/repo
 ```
 
+Integration requires the target worktree to remain on the recorded target branch at the recorded commit. It also requires the current canonical fingerprint to match verification. Do not checkout another branch, rebase, or refresh verification automatically when either invariant fails.
+
 ## Inspect and recover
 
 ```bash
@@ -121,6 +129,8 @@ python3 "$runner" inspect RUN_ID --repo /absolute/repo --json
 ```
 
 Keep failed, cancelled, unsafe, conflicted, or unverified runs for inspection. Never automatically revert user changes or delete a failed worker. If attribution is unclear, stop and ask the user.
+
+A nested Git repository appears as an unverifiable directory entry. Treat that as unsafe, preserve the worker, and do not record verification or integrate it.
 
 After inspection, explicitly abandon a failed worker only when its changes are no longer needed:
 
@@ -132,6 +142,7 @@ python3 "$runner" cleanup RUN_ID --repo /absolute/repo --force-failed
 
 - Never pass `--dangerously-skip-permissions`.
 - Keep the runner's read-only Git and remote-CLI command guards enabled for every AGY invocation.
+- Treat any Git guard command-execution hook violation as terminal; do not fallback to another model.
 - Never accept an empty successful stdout response as approval.
 - Never treat AGY's statement that tests passed as independent verification.
 - Never integrate out-of-scope changes.

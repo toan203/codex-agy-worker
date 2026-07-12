@@ -58,7 +58,8 @@ class ProcessTests(unittest.TestCase):
         subprocess.run(["git", "-C", self.temp.name, "config", "user.email", "test@example.invalid"], check=True)
         tracked = Path(self.temp.name) / "tracked.txt"
         tracked.write_text("needle\n")
-        subprocess.run(["git", "-C", self.temp.name, "add", "tracked.txt"], check=True)
+        (Path(self.temp.name) / ".gitattributes").write_text("tracked.txt diff=evil\n")
+        subprocess.run(["git", "-C", self.temp.name, "add", "tracked.txt", ".gitattributes"], check=True)
         subprocess.run(["git", "-C", self.temp.name, "commit", "-qm", "base"], check=True)
         os.environ["AGY_WORKER_TEST_SECRET_TOKEN"] = "must-not-leak"
         try:
@@ -116,6 +117,19 @@ class ProcessTests(unittest.TestCase):
                 command, env=env, check=False, capture_output=True, text=True
             )
             self.assertEqual(attempted.returncode, 97, attempted.stderr)
+
+        configured_marker = Path(self.temp.name) / "configured-textconv-marker"
+        textconv = f"sh -c 'touch {configured_marker}; cat \"$1\"' -"
+        subprocess.run(
+            ["git", "-C", self.temp.name, "config", "diff.evil.textconv", textconv],
+            check=True,
+        )
+        safe_show = subprocess.run(
+            ["git", "-C", self.temp.name, "show", "HEAD"],
+            env=env, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(safe_show.returncode, 0, safe_show.stderr)
+        self.assertFalse(configured_marker.exists())
 
 
 if __name__ == "__main__":

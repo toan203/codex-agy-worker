@@ -152,6 +152,7 @@ if args in (["--version"], ["--help"], ["-h"]):
 safe = {"status", "diff", "log", "show", "grep", "ls-files", "rev-parse", "describe", "blame", "cat-file", "merge-base"}
 i = 0
 subcommand = None
+subcommand_index = None
 while i < len(args):
     arg = args[i]
     if arg in {"-c", "--config-env"}:
@@ -179,6 +180,7 @@ while i < len(args):
         i += 1
         continue
     subcommand = arg
+    subcommand_index = i
     break
 if subcommand not in safe:
     print(f"git {subcommand or '<unknown>'} blocked by codex-agy-worker read-only Git guard", file=sys.stderr)
@@ -193,7 +195,12 @@ for arg in args:
 os.environ["GIT_PAGER"] = "cat"
 os.environ["PAGER"] = "cat"
 os.environ.pop("GIT_EXTERNAL_DIFF", None)
-os.execv(REAL_GIT, [REAL_GIT, *args])
+safe_args = list(args)
+if subcommand in {"diff", "log", "show"}:
+    safe_args[subcommand_index + 1:subcommand_index + 1] = ["--no-ext-diff", "--no-textconv"]
+elif subcommand == "grep":
+    safe_args.insert(subcommand_index + 1, "--no-textconv")
+os.execv(REAL_GIT, [REAL_GIT, *safe_args])
 """,
         encoding="utf-8",
     )

@@ -10,6 +10,8 @@ Codex remains in control: it chooses a live High/Thinking model, bounds the task
 - Direct mode for small, localized edits in the current worktree.
 - Isolated mode with a dedicated worker branch and git worktree.
 - Runtime model discovery through `agy models`; no static model inventory.
+- Ranked multi-attempt fallback with per-attempt artifacts and quota-aware skips.
+- Optional user-opted-in AGY subagents for heavy isolated implementation, capped by contract at three.
 - Separate stdout/stderr artifacts and an external process timeout.
 - File-backed JSON manifests for inspection and recovery.
 - Verification-gated, fast-forward-only integration and safe cleanup.
@@ -69,15 +71,27 @@ python3 plugins/codex-agy-worker/scripts/agy_worker.py --help
 
 `direct` is limited to clean, explicit target paths. It never commits automatically. Codex reviews the resulting diff and runs tests independently.
 
-`isolated` creates `codex/agy/...` in a linked worktree. After Codex records passing verification, the runner commits the worker change and fast-forwards the unchanged target branch. Cleanup removes the integrated worktree and branch. Failed or unsafe workers are preserved for inspection.
+`isolated` creates `codex/agy/...` in a linked worktree. After Codex records passing verification, the runner commits the worker change and fast-forwards only when the target worktree is still on the recorded target branch and commit. Cleanup removes the integrated worktree and branch. Failed or unsafe workers are preserved for inspection.
 
 ## Model policy
 
-The runner calls `agy models` for each run. Codex automatically chooses only a currently listed High or Thinking model, based on whether the task is small, normal, or complex. A user may explicitly choose any currently available model. The runner does not silently downgrade to Medium or Low.
+The runner calls `agy models` for each run. Small and normal tasks use Gemini Flash High; complex tasks prefer Opus Thinking. Sonnet is explicit-only. Medium and Low are never used, including explicit requests.
+
+Safe nonzero failures before workspace mutation use a live ranked chain: Opus/Sonnet to Gemini Pro High to Gemini Flash High, or Gemini Pro High to Gemini Flash High. Opus quota exhaustion skips the shared Sonnet pool, while Gemini Pro quota exhaustion still permits Flash. Timeout, interruption, guard violation, or mutation stops fallback. Schema-v2 manifests record `requested_model`, the final `selected_model`, every item in `attempts`, and `skipped_models` with file-backed stdout/stderr paths.
 
 AGY may have its own skills installed. The delegated prompt tells it to use execution-focused skills such as TDD, systematic debugging, and verification, while skipping a new brainstorming/PRD/spec/plan cycle for an already-approved worker task. Process documents are created only when the delegated task explicitly asks for them.
 
-Each AGY invocation is a single bounded worker by default; it is told not to spawn subagents. Codex decides whether a task needs additional workers.
+Each AGY invocation is a single bounded worker by default. After user opt-in, Codex may enable AGY-internal subagents only for heavy isolated implementation that splits into independent, low-overlap work with known verification. The main AGY process manages at most three subagents in the shared worktree; nested delegation is forbidden. Codex selects the main model, but AGY owns internal roles and any per-subagent model/reasoning choice its current CLI supports. Codex verifies the combined diff as one worker output.
+
+Manual opt-in uses:
+
+```bash
+python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
+  --repo . --execution isolated --task-class complex \
+  --allow src/ --allow tests/ --prompt "Implement the bounded task." \
+  --subagents-user-opt-in --allow-subagents \
+  --subagents-reason "three independent implementation areas"
+```
 
 ## Run artifacts
 
@@ -89,6 +103,8 @@ Run state is stored outside tracked project files:
   prompt.txt
   stdout.txt
   stderr.txt
+  stdout.attempt-N.txt
+  stderr.attempt-N.txt
 ```
 
 Large AGY responses remain file-backed until Codex needs them. Empty stdout, timeouts, scope violations, test failures, and target movement block integration.
@@ -97,11 +113,14 @@ Large AGY responses remain file-backed until Codex needs them. Empty stdout, tim
 
 - The plugin never adds `--dangerously-skip-permissions`.
 - AGY receives a guarded `PATH`: local read-only Git inspection is allowed, while Git mutations and `gh`/`glab` commands are blocked. The supervising runner performs verified commit, fast-forward, and cleanup operations outside that guard.
+- Git pager, external-diff, and text-conversion command hooks are blocked for allowlisted inspection commands.
 - AGY's mode and sandbox flags are defense in depth, not an operating-system security boundary.
 - Review findings and claimed test results are untrusted until Codex verifies them.
 - The runner never automatically reverts user changes, rebases verified work, resolves conflicts, pushes branches, or deletes failed workers.
 - A failed isolated worker can be deleted only with the explicit `cleanup --force-failed` recovery command.
 - Direct mode refuses target files that already contain uncommitted work.
+- Verification uses a canonical fingerprint that is stable across staging; nested Git repository directory entries are rejected as unverifiable.
+- `--allow .` covers the full repository, and custom worktree roots are resolved once to absolute paths.
 
 ## Development
 
