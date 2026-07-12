@@ -166,6 +166,7 @@ def _start(
         agy_mode,
         delegated_prompt,
         config.print_timeout_seconds,
+        add_dirs=[str(baseline.repo)],
         sandbox=capabilities.has_sandbox,
     )
     result = run_agy(
@@ -322,6 +323,7 @@ def start_isolated(
         "accept-edits",
         delegated_prompt,
         config.print_timeout_seconds,
+        add_dirs=[str(worker)],
         sandbox=capabilities.has_sandbox,
     )
     result = run_agy(

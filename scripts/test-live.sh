@@ -94,7 +94,7 @@ run_direct() {
     return 1
   fi
   assert_manifest "$manifest" needs_verification
-  python3 -m unittest discover -s "$fixture" -p 'test_*.py' -v
+  PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$fixture" -p 'test_*.py' -v
   commit_after="$(git -C "$fixture" rev-parse HEAD)"
   [[ "$commit_before" == "$commit_after" ]]
   rm -rf "$fixture"
@@ -121,13 +121,13 @@ run_isolated() {
   run_id="$(manifest_value "$manifest" run_id)"
   worker="$(manifest_value "$manifest" worker_worktree)"
   branch="$(manifest_value "$manifest" worker_branch)"
-  (cd "$worker" && python3 -m unittest -v)
+  (cd "$worker" && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v)
   python3 "$runner" verify "$run_id" \
     --repo "$fixture" --passed --command "python3 -m unittest -v"
   python3 "$runner" integrate "$run_id" \
     --repo "$fixture" --message "fix: correct calculator addition"
   python3 "$runner" cleanup "$run_id" --repo "$fixture"
-  (cd "$fixture" && python3 -m unittest -v)
+  (cd "$fixture" && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v)
   [[ ! -e "$worker" ]]
   [[ -z "$(git -C "$fixture" branch --list "$branch")" ]]
   rm -rf "$fixture" "$fixture-workers"

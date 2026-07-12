@@ -46,7 +46,10 @@ class IsolatedWorkflowTests(unittest.TestCase):
             worktree_root=Path(self.worker_temp.name),
         )
         self.old_changes = os.environ.get("FAKE_AGY_CHANGES")
+        self.old_args_file = os.environ.get("FAKE_AGY_ARGS_FILE")
+        self.args_file = Path(self.worker_temp.name) / "agy-args.json"
         os.environ["FAKE_AGY_CHANGES"] = json.dumps({"app.py": "VALUE = 2\n"})
+        os.environ["FAKE_AGY_ARGS_FILE"] = str(self.args_file)
         self.manifests = []
 
     def tearDown(self):
@@ -54,6 +57,10 @@ class IsolatedWorkflowTests(unittest.TestCase):
             os.environ.pop("FAKE_AGY_CHANGES", None)
         else:
             os.environ["FAKE_AGY_CHANGES"] = self.old_changes
+        if self.old_args_file is None:
+            os.environ.pop("FAKE_AGY_ARGS_FILE", None)
+        else:
+            os.environ["FAKE_AGY_ARGS_FILE"] = self.old_args_file
         for manifest_path in self.manifests:
             manifest = json.loads(Path(manifest_path).read_text())
             worker = Path(manifest["worker_worktree"])
@@ -95,6 +102,9 @@ class IsolatedWorkflowTests(unittest.TestCase):
         self.assertEqual(worker_head, self.starting_commit)
         self.assertEqual(manifest["status"], "needs_verification")
         self.assertFalse(manifest["committed"])
+        args = json.loads(self.args_file.read_text())
+        add_dir_index = args.index("--add-dir")
+        self.assertEqual(Path(args[add_dir_index + 1]).resolve(), Path(manifest["worker_worktree"]).resolve())
 
     def test_integration_requires_verification(self):
         manifest_path, _ = self.start()

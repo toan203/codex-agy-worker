@@ -40,6 +40,10 @@ def main() -> int:
         return 0
     changes = os.environ.get("FAKE_AGY_CHANGES")
     if changes is not None and "--print" in args:
+        args_file = os.environ.get("FAKE_AGY_ARGS_FILE")
+        if args_file:
+            with open(args_file, "w", encoding="utf-8") as handle:
+                json.dump(args, handle)
         for relative, content in json.loads(changes).items():
             path = os.path.abspath(relative)
             os.makedirs(os.path.dirname(path), exist_ok=True)
