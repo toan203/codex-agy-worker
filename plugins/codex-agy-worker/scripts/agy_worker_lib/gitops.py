@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -119,16 +120,17 @@ def normalize_allowed_paths(repo: Path, paths: Sequence[str]) -> list[str]:
     return sorted(set(normalized))
 
 
-def scope_violations(changed: Sequence[str], allowed: Sequence[str]) -> list[str]:
-    def permitted(path: str) -> bool:
-        return any(
-            root == "."
-            or path == root
-            or path.startswith(root.rstrip("/") + "/")
-            for root in allowed
-        )
+def path_is_allowed(path: str, allowed: Sequence[str]) -> bool:
+    return any(
+        root == "."
+        or path == root
+        or path.startswith(root.rstrip("/") + "/")
+        for root in allowed
+    )
 
-    return sorted(path for path in changed if not permitted(path))
+
+def scope_violations(changed: Sequence[str], allowed: Sequence[str]) -> list[str]:
+    return sorted(path for path in changed if not path_is_allowed(path, allowed))
 
 
 def diff_fingerprint(repo: Path) -> str:
@@ -136,25 +138,36 @@ def diff_fingerprint(repo: Path) -> str:
     digest = hashlib.sha256()
     for relative in sorted(_dirty_paths(target)):
         path = target / relative
-        digest.update(relative.encode())
-        digest.update(b"\0")
+        entry = hashlib.sha256()
+
+        def field(value: bytes) -> None:
+            entry.update(len(value).to_bytes(8, "big"))
+            entry.update(value)
+
+        field(relative.encode())
         if path.is_symlink():
-            digest.update(b"L\0")
-            digest.update(os.readlink(path).encode())
+            field(b"L")
+            field(os.readlink(path).encode())
         elif not path.exists():
-            digest.update(b"D\0")
+            field(b"D")
         elif path.is_dir():
             raise UnsupportedDirtyPath(
                 f"Dirty path is an unsupported directory entry: {relative}"
             )
+        elif not stat.S_ISREG(path.stat().st_mode):
+            raise UnsupportedDirtyPath(
+                f"Dirty path is an unsupported special file: {relative}"
+            )
         else:
-            digest.update(b"F\0")
+            field(b"F")
             executable = bool(path.stat().st_mode & 0o111)
-            digest.update(b"1\0" if executable else b"0\0")
+            field(b"1" if executable else b"0")
+            content = hashlib.sha256()
             with path.open("rb") as handle:
                 for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                    digest.update(chunk)
-        digest.update(b"\0")
+                    content.update(chunk)
+            field(content.digest())
+        digest.update(entry.digest())
     return digest.hexdigest()
 
 

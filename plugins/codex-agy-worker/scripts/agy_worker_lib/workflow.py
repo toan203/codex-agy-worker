@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import secrets
+import shutil
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ from .gitops import (
     diff_fingerprint,
     git,
     normalize_allowed_paths,
+    path_is_allowed,
     resolve_repo,
     scope_violations,
     worktree_paths,
@@ -174,7 +176,9 @@ def _run_with_optional_fallback(
     attempted: set[str] = set()
     current_model = selected_model
     while True:
+        attempt_started_at = _now()
         result = invoke(current_model)
+        attempt_finished_at = _now()
         attempted.add(current_model)
         workspace_changed = bool(changes_since(baseline, workspace))
         stderr_text = paths.stderr.read_text(encoding="utf-8", errors="replace")
@@ -183,7 +187,7 @@ def _run_with_optional_fallback(
             classification = "timeout"
         elif result.interrupted:
             classification = "interrupted"
-        elif "blocked by codex-agy-worker" in lowered:
+        elif "codex-agy-worker guard violation" in lowered:
             classification = "guard_violation"
         elif "quota" in lowered or "limit reached" in lowered:
             classification = "quota"
@@ -195,6 +199,8 @@ def _run_with_optional_fallback(
             classification = "completed"
         attempt: dict[str, object] = {
             "model": current_model,
+            "started_at": attempt_started_at,
+            "finished_at": attempt_finished_at,
             "exit_code": result.exit_code,
             "timed_out": result.timed_out,
             "interrupted": result.interrupted,
@@ -206,6 +212,13 @@ def _run_with_optional_fallback(
             "stderr_path": str(paths.stderr),
         }
         attempts.append(attempt)
+        attempt_number = len(attempts)
+        archived_stdout = paths.root / f"stdout.attempt-{attempt_number}.txt"
+        archived_stderr = paths.root / f"stderr.attempt-{attempt_number}.txt"
+        shutil.copyfile(paths.stdout, archived_stdout)
+        shutil.copyfile(paths.stderr, archived_stderr)
+        attempt["stdout_path"] = str(archived_stdout)
+        attempt["stderr_path"] = str(archived_stderr)
         retryable = (
             result.exit_code != 0
             and not result.timed_out
@@ -230,13 +243,6 @@ def _run_with_optional_fallback(
         ]
         if not candidates:
             break
-        attempt_number = len(attempts)
-        archived_stdout = paths.root / f"stdout.attempt-{attempt_number}.txt"
-        archived_stderr = paths.root / f"stderr.attempt-{attempt_number}.txt"
-        paths.stdout.replace(archived_stdout)
-        paths.stderr.replace(archived_stderr)
-        attempt["stdout_path"] = str(archived_stdout)
-        attempt["stderr_path"] = str(archived_stderr)
         current_model = candidates[0]
     selected_model = current_model
     fallback = None
@@ -270,7 +276,7 @@ def _start(
     dirty_targets = [
         path
         for path in baseline.dirty_paths
-        if any(path == root or path.startswith(root.rstrip("/") + "/") for root in normalized_allowed)
+        if path_is_allowed(path, normalized_allowed)
     ]
     if dirty_targets:
         raise UnsafeRepositoryState(
@@ -430,7 +436,7 @@ def start_isolated(
     dirty_targets = [
         path
         for path in target.dirty_paths
-        if any(path == root or path.startswith(root.rstrip("/") + "/") for root in normalized_allowed)
+        if path_is_allowed(path, normalized_allowed)
     ]
     if dirty_targets:
         raise UnsafeRepositoryState(

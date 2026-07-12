@@ -143,9 +143,11 @@ import sys
 
 name = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
-if name in {"gh", "glab"}:
-    print(f"{name} blocked by codex-agy-worker: remote operations are disabled", file=sys.stderr)
+def reject(message):
+    print(f"codex-agy-worker guard violation: blocked: {message}", file=sys.stderr)
     raise SystemExit(97)
+if name in {"gh", "glab"}:
+    reject(f"{name} remote operations are disabled")
 if args in (["--version"], ["--help"], ["-h"]):
     os.execv(REAL_GIT, [REAL_GIT, *args])
 
@@ -156,23 +158,19 @@ subcommand_index = None
 while i < len(args):
     arg = args[i]
     if arg in {"-c", "--config-env"}:
-        print(f"git {arg} blocked by codex-agy-worker: config injection is disabled", file=sys.stderr)
-        raise SystemExit(97)
+        reject(f"git {arg} config injection is disabled")
     if arg == "-C":
         if i + 1 >= len(args):
-            print("git -C blocked: missing directory", file=sys.stderr)
-            raise SystemExit(97)
+            reject("git -C is missing a directory")
         candidate = os.path.realpath(args[i + 1])
         if os.path.commonpath([WORKSPACE, candidate]) != WORKSPACE:
-            print("git -C blocked: directory is outside the worker workspace", file=sys.stderr)
-            raise SystemExit(97)
+            reject("git -C directory is outside the worker workspace")
         i += 2
         continue
     if arg in {"--git-dir", "--work-tree", "--namespace"} or arg.startswith(
         ("--git-dir=", "--work-tree=", "--namespace=", "--config-env=")
     ):
-        print(f"git {arg} blocked by codex-agy-worker", file=sys.stderr)
-        raise SystemExit(97)
+        reject(f"git {arg} alternate repository state is disabled")
     if arg == "--":
         i += 1
         continue
@@ -183,15 +181,17 @@ while i < len(args):
     subcommand_index = i
     break
 if subcommand not in safe:
-    print(f"git {subcommand or '<unknown>'} blocked by codex-agy-worker read-only Git guard", file=sys.stderr)
-    raise SystemExit(97)
+    reject(f"git {subcommand or '<unknown>'} is not a read-only allowlisted command")
 for arg in args:
-    dangerous = arg in {"--ext-diff", "--textconv"}
+    dangerous = (
+        arg in {"--ext-diff", "--textconv", "--output", "--filters"}
+        or arg.startswith("--output=")
+        or arg.startswith("--filters=")
+    )
     if subcommand == "grep":
         dangerous = dangerous or arg == "-O" or arg.startswith("-O") or arg == "--open-files-in-pager" or arg.startswith("--open-files-in-pager=")
     if dangerous:
-        print(f"git {subcommand} {arg} blocked by codex-agy-worker: command execution hook is disabled", file=sys.stderr)
-        raise SystemExit(97)
+        reject(f"git {subcommand} {arg} command execution or output hook is disabled")
 os.environ["GIT_PAGER"] = "cat"
 os.environ["PAGER"] = "cat"
 os.environ.pop("GIT_EXTERNAL_DIFF", None)
@@ -200,7 +200,7 @@ if subcommand in {"diff", "log", "show"}:
     safe_args[subcommand_index + 1:subcommand_index + 1] = ["--no-ext-diff", "--no-textconv"]
 elif subcommand == "grep":
     safe_args.insert(subcommand_index + 1, "--no-textconv")
-os.execv(REAL_GIT, [REAL_GIT, *safe_args])
+os.execv(REAL_GIT, [REAL_GIT, "-c", "core.fsmonitor=false", *safe_args])
 """,
         encoding="utf-8",
     )

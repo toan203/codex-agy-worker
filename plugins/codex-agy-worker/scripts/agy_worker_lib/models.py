@@ -117,6 +117,6 @@ def select_model(
         raise ModelSelectionError(f"Unknown task class: {task_class}")
     if preferred:
         return preferred[0]
-    if eligible:
-        return eligible[0]
-    raise ModelSelectionError("No High or Thinking AGY model is available")
+    raise ModelSelectionError(
+        f"No approved High or Thinking model is available for task class: {task_class}"
+    )

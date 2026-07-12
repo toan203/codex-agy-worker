@@ -16,6 +16,7 @@ sys.path.insert(0, str(SCRIPTS))
 from agy_worker_lib.workflow import (  # noqa: E402
     InvalidRunId,
     TargetMoved,
+    UnsafeRepositoryState,
     VerificationRequired,
     WorkerConfig,
     cleanup,
@@ -155,6 +156,13 @@ class IsolatedWorkflowTests(unittest.TestCase):
         self.git("add", "new.py")
         self.assertEqual(diff_fingerprint(self.repo), before)
 
+    def test_diff_fingerprint_has_unambiguous_entry_boundaries(self):
+        (self.repo / "a").write_bytes(b"x\x00b\x00F\x000\x00y")
+        one_file = diff_fingerprint(self.repo)
+        (self.repo / "a").write_bytes(b"x")
+        (self.repo / "b").write_bytes(b"y")
+        self.assertNotEqual(diff_fingerprint(self.repo), one_file)
+
     def test_diff_fingerprint_rejects_nested_repository(self):
         nested = self.repo / "nested"
         nested.mkdir()
@@ -165,6 +173,11 @@ class IsolatedWorkflowTests(unittest.TestCase):
 
     def test_repository_root_scope_allows_every_changed_path(self):
         self.assertEqual(scope_violations(["app.py", "src/other.py"], ["."]), [])
+
+    def test_isolated_rejects_dirty_file_when_repository_root_is_allowed(self):
+        (self.repo / "user.txt").write_text("user change\n")
+        with self.assertRaisesRegex(UnsafeRepositoryState, "already modified"):
+            start_isolated(self.repo, ["."], "Change the repository", self.config)
 
     def test_relative_worktree_root_is_resolved_once(self):
         relative_root = Path(os.path.relpath(self.worker_temp.name, Path.cwd()))

@@ -48,6 +48,10 @@ import json
 import sys
 manifest = json.load(open(sys.argv[1], encoding="utf-8"))
 expected = sys.argv[2]
+if manifest.get("schema_version") != 2:
+    raise SystemExit(f"expected schema version 2, got {manifest.get('schema_version')}")
+if not manifest.get("attempts"):
+    raise SystemExit("expected at least one recorded model attempt")
 if manifest["status"] != expected:
     raise SystemExit(f"expected status {expected}, got {manifest['status']}")
 if manifest.get("scope_violations"):

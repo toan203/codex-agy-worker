@@ -89,6 +89,11 @@ class DirectWorkflowTests(unittest.TestCase):
                 self.repo.path, ["src/app.py"], "Make the change", self.config
             )
 
+    def test_direct_rejects_dirty_file_when_repository_root_is_allowed(self):
+        self.repo.write("README.md", "user change\n")
+        with self.assertRaisesRegex(UnsafeRepositoryState, "already modified"):
+            start_direct(self.repo.path, ["."], "Make the change", self.config)
+
     def test_direct_flags_out_of_scope_changes(self):
         self.set_changes({"src/app.py": "VALUE = 2\n", "README.md": "bad\n"})
         manifest = self.load(start_direct(
@@ -185,6 +190,36 @@ class DirectWorkflowTests(unittest.TestCase):
             manifest["skipped_models"],
         )
         self.assertEqual(manifest["schema_version"], 2)
+        for index, attempt in enumerate(manifest["attempts"], start=1):
+            self.assertIn("started_at", attempt)
+            self.assertIn("finished_at", attempt)
+            self.assertTrue(attempt["stdout_path"].endswith(f"stdout.attempt-{index}.txt"))
+            self.assertTrue(attempt["stderr_path"].endswith(f"stderr.attempt-{index}.txt"))
+
+    def test_guard_violation_stops_model_fallback(self):
+        models = ["Gemini Pro (High)", "Gemini Flash (High)"]
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="normal",
+            requested_model=models[0],
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+        )
+        self.set_changes({"src/app.py": "VALUE = 2\n"})
+        with patch.dict(os.environ, {
+            "FAKE_AGY_MODELS": "\n".join(models),
+            "FAKE_AGY_FAILURES": json.dumps({
+                models[0]: {
+                    "exit_code": 97,
+                    "stderr": "codex-agy-worker guard violation: git -C escaped",
+                }
+            }),
+        }, clear=False):
+            manifest = self.load(start_direct(
+                self.repo.path, ["src/app.py"], "Make the change", config
+            ))
+        self.assertEqual(len(manifest["attempts"]), 1)
+        self.assertEqual(manifest["attempts"][0]["classification"], "guard_violation")
 
     def test_process_start_failure_records_failed_manifest(self):
         self.set_changes({})

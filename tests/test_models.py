@@ -50,8 +50,16 @@ class ModelTests(unittest.TestCase):
     def test_complex_task_prefers_opus_thinking(self):
         self.assertEqual(select_model(MODELS, "complex", None), MODELS[3])
 
+    def test_normal_task_does_not_fall_through_to_sonnet_or_pro(self):
+        with self.assertRaisesRegex(ModelSelectionError, "No approved"):
+            select_model([MODELS[1], MODELS[2]], "normal", None)
+
+    def test_complex_task_never_falls_through_to_sonnet(self):
+        with self.assertRaisesRegex(ModelSelectionError, "No approved"):
+            select_model([MODELS[2]], "complex", None)
+
     def test_never_automatically_selects_medium(self):
-        with self.assertRaisesRegex(ModelSelectionError, "No High or Thinking"):
+        with self.assertRaisesRegex(ModelSelectionError, "High or Thinking"):
             select_model(["Gemini 3.5 Flash (Medium)"], "small", None)
 
     def test_requested_current_model_wins(self):

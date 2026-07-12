@@ -131,6 +131,27 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(safe_show.returncode, 0, safe_show.stderr)
         self.assertFalse(configured_marker.exists())
 
+        fsmonitor_marker = Path(self.temp.name) / "fsmonitor-marker"
+        fsmonitor = f"sh -c 'touch {fsmonitor_marker}; exit 0'"
+        subprocess.run(
+            ["git", "-C", self.temp.name, "config", "core.fsmonitor", fsmonitor],
+            check=True,
+        )
+        safe_status = subprocess.run(
+            ["git", "-C", self.temp.name, "status", "--short"],
+            env=env, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(safe_status.returncode, 0, safe_status.stderr)
+        self.assertFalse(fsmonitor_marker.exists())
+
+        output_path = Path(self.temp.name) / "diff-output"
+        blocked_output = subprocess.run(
+            ["git", "-C", self.temp.name, "diff", f"--output={output_path}"],
+            env=env, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(blocked_output.returncode, 97, blocked_output.stderr)
+        self.assertFalse(output_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
