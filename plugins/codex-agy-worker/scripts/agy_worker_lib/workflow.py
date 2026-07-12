@@ -24,7 +24,13 @@ from .gitops import (
     scope_violations,
     worktree_paths,
 )
-from .models import discover_models, probe_capabilities, select_model
+from .models import (
+    discover_models,
+    fallback_candidates,
+    model_kind,
+    probe_capabilities,
+    select_model,
+)
 from .process import RunResult, build_agy_command, create_command_guards, run_agy
 from .state import RunPaths, write_manifest
 
@@ -53,6 +59,9 @@ class WorkerConfig:
     timeout_seconds: float = 600
     print_timeout_seconds: float = 540
     worktree_root: Path | None = None
+    subagents_user_opt_in: bool = False
+    subagents_allowed: bool = False
+    subagents_reason: str | None = None
 
 
 def _now() -> str:
@@ -65,7 +74,10 @@ def _run_id() -> str:
 
 
 def build_worker_prompt(
-    user_prompt: str, execution_mode: str, allowed_paths: Sequence[str]
+    user_prompt: str,
+    execution_mode: str,
+    allowed_paths: Sequence[str],
+    subagents_allowed: bool = False,
 ) -> str:
     lines = [
         "Task:",
@@ -76,8 +88,20 @@ def build_worker_prompt(
         "- Do not push or perform any other remote write.",
         "- Do not commit, merge, or create pull requests.",
         "- Do not use git, gh, or glab to mutate repository or remote state.",
-        "- Do not spawn subagents or delegate further; complete this as one bounded worker.",
     ]
+    if subagents_allowed:
+        lines.extend(
+            [
+                "- You are the main AGY worker and may create at most 3 subagents for independent work items.",
+                "- Your subagents must not delegate further or spawn nested agents.",
+                "- Coordinate every subagent inside this shared worktree and the same allowed paths.",
+                "- Report each subagent role, work item, and observable model or reasoning choice.",
+            ]
+        )
+    else:
+        lines.append(
+            "- Do not spawn subagents or delegate further; complete this as one bounded worker."
+        )
     if execution_mode == "review":
         lines.extend(
             [
@@ -116,7 +140,14 @@ def _run_with_optional_fallback(
     baseline: object,
     selected_model: str,
     discovered_models: Sequence[str],
-) -> tuple[RunResult, str, list[str], dict[str, object] | None]:
+) -> tuple[
+    RunResult,
+    str,
+    list[str],
+    dict[str, object] | None,
+    list[dict[str, object]],
+    list[dict[str, str]],
+]:
     guarded_env = create_command_guards(paths, workspace)
 
     def invoke(model: str) -> RunResult:
@@ -137,40 +168,88 @@ def _run_with_optional_fallback(
             env=guarded_env,
         )
 
-    result = invoke(selected_model)
-    fallback = None
+    attempts: list[dict[str, object]] = []
+    skipped: list[dict[str, str]] = []
     models = list(discovered_models)
-    retryable = (
-        result.exit_code != 0
-        and not result.timed_out
-        and not result.interrupted
-        and not changes_since(baseline, workspace)
-    )
-    if retryable:
+    attempted: set[str] = set()
+    current_model = selected_model
+    while True:
+        result = invoke(current_model)
+        attempted.add(current_model)
+        workspace_changed = bool(changes_since(baseline, workspace))
+        stderr_text = paths.stderr.read_text(encoding="utf-8", errors="replace")
+        lowered = stderr_text.lower()
+        if result.timed_out:
+            classification = "timeout"
+        elif result.interrupted:
+            classification = "interrupted"
+        elif "blocked by codex-agy-worker" in lowered:
+            classification = "guard_violation"
+        elif "quota" in lowered or "limit reached" in lowered:
+            classification = "quota"
+        elif result.empty_stdout and result.exit_code == 0:
+            classification = "empty_stdout"
+        elif result.exit_code != 0:
+            classification = "nonzero"
+        else:
+            classification = "completed"
+        attempt: dict[str, object] = {
+            "model": current_model,
+            "exit_code": result.exit_code,
+            "timed_out": result.timed_out,
+            "interrupted": result.interrupted,
+            "empty_stdout": result.empty_stdout,
+            "duration_seconds": result.duration_seconds,
+            "classification": classification,
+            "workspace_changed": workspace_changed,
+            "stdout_path": str(paths.stdout),
+            "stderr_path": str(paths.stderr),
+        }
+        attempts.append(attempt)
+        retryable = (
+            result.exit_code != 0
+            and not result.timed_out
+            and not result.interrupted
+            and not workspace_changed
+            and classification != "guard_violation"
+        )
+        if not retryable:
+            break
         refreshed = discover_models(config.agy_bin)
-        alternatives = [model for model in refreshed if model != selected_model]
-        try:
-            fallback_model = select_model(alternatives, config.task_class)
-        except Exception:
-            fallback_model = None
-        if fallback_model:
-            first_stdout = paths.root / "stdout.attempt-1.txt"
-            first_stderr = paths.root / "stderr.attempt-1.txt"
-            paths.stdout.replace(first_stdout)
-            paths.stderr.replace(first_stderr)
-            first_exit = result.exit_code
-            result = invoke(fallback_model)
-            fallback = {
-                "from": selected_model,
-                "to": fallback_model,
-                "reason": "nonzero_exit_before_workspace_change",
-                "first_exit_code": first_exit,
-                "first_stdout_path": str(first_stdout),
-                "first_stderr_path": str(first_stderr),
-            }
-            selected_model = fallback_model
-            models = refreshed
-    return result, selected_model, models, fallback
+        models = refreshed
+        if classification == "quota" and model_kind(current_model) in {"opus", "sonnet"}:
+            for model in refreshed:
+                if model_kind(model) in {"opus", "sonnet"} and model not in attempted:
+                    item = {"model": model, "reason": "shared_quota_exhausted"}
+                    if item not in skipped:
+                        skipped.append(item)
+        candidates = [
+            model
+            for model in fallback_candidates(refreshed, current_model)
+            if model not in attempted
+        ]
+        if not candidates:
+            break
+        attempt_number = len(attempts)
+        archived_stdout = paths.root / f"stdout.attempt-{attempt_number}.txt"
+        archived_stderr = paths.root / f"stderr.attempt-{attempt_number}.txt"
+        paths.stdout.replace(archived_stdout)
+        paths.stderr.replace(archived_stderr)
+        attempt["stdout_path"] = str(archived_stdout)
+        attempt["stderr_path"] = str(archived_stderr)
+        current_model = candidates[0]
+    selected_model = current_model
+    fallback = None
+    if len(attempts) > 1:
+        fallback = {
+            "from": attempts[0]["model"],
+            "to": attempts[-1]["model"],
+            "reason": "nonzero_exit_before_workspace_change",
+            "first_exit_code": attempts[0]["exit_code"],
+            "first_stdout_path": attempts[0]["stdout_path"],
+            "first_stderr_path": attempts[0]["stderr_path"],
+        }
+    return result, selected_model, models, fallback, attempts, skipped
 
 
 def _start(
@@ -180,6 +259,8 @@ def _start(
     execution_mode: str,
     allowed_paths: Sequence[str] = (),
 ) -> Path:
+    if config.subagents_allowed:
+        raise UnsafeRepositoryState("AGY subagents are allowed only for isolated execution")
     baseline = capture_baseline(repo_path)
     normalized_allowed = (
         normalize_allowed_paths(baseline.repo, allowed_paths)
@@ -212,7 +293,7 @@ def _start(
     delegated_prompt = build_worker_prompt(prompt, execution_mode, normalized_allowed)
     paths.prompt.write_text(delegated_prompt, encoding="utf-8")
     manifest: dict[str, object] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "run_id": paths.root.name,
         "status": "running",
         "execution_mode": execution_mode,
@@ -222,8 +303,11 @@ def _start(
         "starting_commit": baseline.commit,
         "allowed_paths": normalized_allowed,
         "selected_model": model,
+        "requested_model": config.requested_model,
         "discovered_models": models,
         "fallback": None,
+        "attempts": [],
+        "skipped_models": [],
         "prompt_sha256": hashlib.sha256(delegated_prompt.encode()).hexdigest(),
         "user_prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
         "prompt_path": str(paths.prompt),
@@ -233,11 +317,15 @@ def _start(
         "committed": False,
         "integrated": False,
         "cleaned_up": False,
+        "subagents_user_opt_in": config.subagents_user_opt_in,
+        "subagents_allowed": False,
+        "subagents_max": 0,
+        "subagents_reason": config.subagents_reason,
     }
     write_manifest(paths.manifest, manifest)
     agy_mode = "plan" if execution_mode == "review" else "accept-edits"
     try:
-        result, model, models, fallback = _run_with_optional_fallback(
+        result, model, models, fallback, attempts, skipped = _run_with_optional_fallback(
             paths=paths,
             config=config,
             capabilities=capabilities,
@@ -286,6 +374,8 @@ def _start(
             "selected_model": model,
             "discovered_models": models,
             "fallback": fallback,
+            "attempts": attempts,
+            "skipped_models": skipped,
             "changed_paths": changed,
             "scope_violations": violations,
         }
@@ -327,6 +417,12 @@ def start_isolated(
     prompt: str,
     config: WorkerConfig,
 ) -> Path:
+    if config.subagents_allowed and (
+        not config.subagents_user_opt_in or not (config.subagents_reason or "").strip()
+    ):
+        raise UnsafeRepositoryState(
+            "AGY subagents require user opt-in and a nonempty Codex reason"
+        )
     target = capture_baseline(repo_path)
     if not target.branch:
         raise UnsafeRepositoryState("Isolated implementation requires a named target branch")
@@ -351,7 +447,8 @@ def start_isolated(
     ):
         raise RuntimeError("Installed AGY lacks required non-interactive capabilities")
     models = discover_models(config.agy_bin)
-    model = select_model(models, config.task_class, config.requested_model)
+    selection_class = "normal" if config.subagents_allowed else config.task_class
+    model = select_model(models, selection_class, config.requested_model)
     paths = RunPaths.create(target.git_common_dir, _run_id())
     run_id = paths.root.name
     worker_branch = f"codex/agy/worker-{run_id}"
@@ -372,10 +469,12 @@ def start_isolated(
         target.commit,
     )
     worker_baseline = capture_baseline(worker)
-    delegated_prompt = build_worker_prompt(prompt, "isolated", normalized_allowed)
+    delegated_prompt = build_worker_prompt(
+        prompt, "isolated", normalized_allowed, config.subagents_allowed
+    )
     paths.prompt.write_text(delegated_prompt, encoding="utf-8")
     manifest: dict[str, object] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "run_id": run_id,
         "status": "running",
         "execution_mode": "isolated",
@@ -390,8 +489,11 @@ def start_isolated(
         "target_dirty_hashes": target.path_hashes,
         "allowed_paths": normalized_allowed,
         "selected_model": model,
+        "requested_model": config.requested_model,
         "discovered_models": models,
         "fallback": None,
+        "attempts": [],
+        "skipped_models": [],
         "prompt_sha256": hashlib.sha256(delegated_prompt.encode()).hexdigest(),
         "user_prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
         "prompt_path": str(paths.prompt),
@@ -402,10 +504,14 @@ def start_isolated(
         "integrated": False,
         "cleaned_up": False,
         "verification": None,
+        "subagents_user_opt_in": config.subagents_user_opt_in,
+        "subagents_allowed": config.subagents_allowed,
+        "subagents_max": 3 if config.subagents_allowed else 0,
+        "subagents_reason": config.subagents_reason,
     }
     write_manifest(paths.manifest, manifest)
     try:
-        result, model, models, fallback = _run_with_optional_fallback(
+        result, model, models, fallback, attempts, skipped = _run_with_optional_fallback(
             paths=paths,
             config=config,
             capabilities=capabilities,
@@ -443,6 +549,8 @@ def start_isolated(
             "selected_model": model,
             "discovered_models": models,
             "fallback": fallback,
+            "attempts": attempts,
+            "skipped_models": skipped,
             "changed_paths": changed,
             "scope_violations": violations,
         }

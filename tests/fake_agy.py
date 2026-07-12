@@ -41,6 +41,11 @@ def main() -> int:
     changes = os.environ.get("FAKE_AGY_CHANGES")
     if changes is not None and "--print" in args:
         model = args[args.index("--model") + 1]
+        failures = json.loads(os.environ.get("FAKE_AGY_FAILURES", "{}"))
+        if model in failures:
+            failure = failures[model]
+            print(failure.get("stderr", "model unavailable"), file=sys.stderr)
+            return int(failure.get("exit_code", 9))
         if model == os.environ.get("FAKE_AGY_FAIL_MODEL"):
             print("model unavailable", file=sys.stderr)
             return 9

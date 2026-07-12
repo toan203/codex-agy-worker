@@ -108,6 +108,30 @@ class IsolatedWorkflowTests(unittest.TestCase):
         add_dir_index = args.index("--add-dir")
         self.assertEqual(Path(args[add_dir_index + 1]).resolve(), Path(manifest["worker_worktree"]).resolve())
 
+    def test_opted_in_isolated_run_allows_three_internal_subagents(self):
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="complex",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            worktree_root=Path(self.worker_temp.name),
+            subagents_user_opt_in=True,
+            subagents_allowed=True,
+            subagents_reason="three independent implementation areas",
+        )
+        manifest_path = start_isolated(
+            self.repo, ["app.py"], "Change the value", config
+        )
+        self.manifests.append(manifest_path)
+        manifest = json.loads(Path(manifest_path).read_text())
+        self.assertTrue(manifest["subagents_user_opt_in"])
+        self.assertTrue(manifest["subagents_allowed"])
+        self.assertEqual(manifest["subagents_max"], 3)
+        self.assertEqual(manifest["selected_model"], "Gemini 3.5 Flash (High)")
+        prompt = Path(manifest["prompt_path"]).read_text()
+        self.assertIn("at most 3 subagents", prompt)
+        self.assertIn("must not delegate further", prompt)
+
     def test_integration_requires_verification(self):
         manifest_path, _ = self.start()
         with self.assertRaises(VerificationRequired):

@@ -17,6 +17,39 @@ class ModelSelectionError(RuntimeError):
     """Raised when no permitted model can satisfy the request."""
 
 
+def is_approved_model(model: str) -> bool:
+    return "(High)" in model or "(Thinking)" in model
+
+
+def model_kind(model: str) -> str | None:
+    if "Opus" in model and "(Thinking)" in model:
+        return "opus"
+    if "Sonnet" in model and "(Thinking)" in model:
+        return "sonnet"
+    if "Gemini" in model and "Pro" in model and "(High)" in model:
+        return "gemini_pro"
+    if "Gemini" in model and "Flash" in model and "(High)" in model:
+        return "gemini_flash"
+    return None
+
+
+def fallback_candidates(models: Sequence[str], selected: str) -> list[str]:
+    available = [model.strip() for model in models if model.strip()]
+    kind = model_kind(selected)
+    desired = {
+        "opus": ("gemini_pro", "gemini_flash"),
+        "sonnet": ("gemini_pro", "gemini_flash"),
+        "gemini_pro": ("gemini_flash",),
+        "gemini_flash": (),
+    }.get(kind, ())
+    return [
+        model
+        for wanted in desired
+        for model in available
+        if model != selected and model_kind(model) == wanted
+    ]
+
+
 @dataclass(frozen=True)
 class CapabilitySet:
     version: str
@@ -68,17 +101,18 @@ def select_model(
     if requested:
         if requested not in available:
             raise ModelSelectionError(f"Requested model is unavailable: {requested}")
+        if not is_approved_model(requested):
+            raise ModelSelectionError("Requested model must be Thinking or High")
         return requested
 
-    eligible = [m for m in available if "(High)" in m or "(Thinking)" in m]
-    if task_class == "small":
+    eligible = [m for m in available if is_approved_model(m)]
+    if task_class in {"small", "normal"}:
         preferred = [m for m in eligible if "Flash" in m and "(High)" in m]
-    elif task_class == "normal":
-        sonnet = [m for m in eligible if "Sonnet" in m and "(Thinking)" in m]
-        pro = [m for m in eligible if "Pro" in m and "(High)" in m]
-        preferred = sonnet + pro
     elif task_class == "complex":
-        preferred = [m for m in eligible if "Opus" in m and "(Thinking)" in m]
+        opus = [m for m in eligible if model_kind(m) == "opus"]
+        pro = [m for m in eligible if model_kind(m) == "gemini_pro"]
+        flash = [m for m in eligible if model_kind(m) == "gemini_flash"]
+        preferred = opus + pro + flash
     else:
         raise ModelSelectionError(f"Unknown task class: {task_class}")
     if preferred:

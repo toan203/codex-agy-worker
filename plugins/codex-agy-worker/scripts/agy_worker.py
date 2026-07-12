@@ -41,6 +41,9 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--timeout", type=float, default=600)
     start.add_argument("--print-timeout", type=float, default=540)
     start.add_argument("--worktree-root", type=Path)
+    start.add_argument("--subagents-user-opt-in", action="store_true")
+    start.add_argument("--allow-subagents", action="store_true")
+    start.add_argument("--subagents-reason")
     inspect = subparsers.add_parser("inspect")
     inspect.add_argument("run_id")
     inspect.add_argument("--repo", default=".")
@@ -120,6 +123,9 @@ def main() -> int:
             timeout_seconds=args.timeout,
             print_timeout_seconds=args.print_timeout,
             worktree_root=args.worktree_root,
+            subagents_user_opt_in=args.subagents_user_opt_in,
+            subagents_allowed=args.allow_subagents,
+            subagents_reason=args.subagents_reason,
         )
         if args.execution == "review":
             manifest = start_review(Path(args.repo), args.prompt, config)

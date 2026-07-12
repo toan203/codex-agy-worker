@@ -44,8 +44,8 @@ class ModelTests(unittest.TestCase):
     def test_small_task_prefers_flash_high(self):
         self.assertEqual(select_model(MODELS, "small", None), MODELS[0])
 
-    def test_normal_task_prefers_sonnet_thinking(self):
-        self.assertEqual(select_model(MODELS, "normal", None), MODELS[2])
+    def test_normal_task_prefers_flash_high(self):
+        self.assertEqual(select_model(MODELS, "normal", None), MODELS[0])
 
     def test_complex_task_prefers_opus_thinking(self):
         self.assertEqual(select_model(MODELS, "complex", None), MODELS[3])
@@ -56,6 +56,19 @@ class ModelTests(unittest.TestCase):
 
     def test_requested_current_model_wins(self):
         self.assertEqual(select_model(MODELS, "normal", MODELS[1]), MODELS[1])
+
+    def test_sonnet_is_available_only_when_requested(self):
+        self.assertNotEqual(select_model(MODELS, "normal", None), MODELS[2])
+        self.assertEqual(select_model(MODELS, "normal", MODELS[2]), MODELS[2])
+
+    def test_requested_medium_and_low_models_fail(self):
+        for model in (
+            "Gemini 3.5 Flash (Medium)",
+            "Gemini 3.5 Flash (Low)",
+        ):
+            with self.subTest(model=model):
+                with self.assertRaisesRegex(ModelSelectionError, "Thinking or High"):
+                    select_model([model], "normal", model)
 
     def test_requested_missing_model_fails(self):
         with self.assertRaisesRegex(ModelSelectionError, "unavailable"):

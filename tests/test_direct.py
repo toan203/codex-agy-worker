@@ -124,24 +124,67 @@ class DirectWorkflowTests(unittest.TestCase):
         self.assertEqual(manifest["status"], "unsafe")
         self.assertEqual(manifest["changed_paths"], ["unexpected.txt"])
 
-    def test_retries_once_with_equivalent_high_model_before_any_change(self):
+    def test_pro_high_falls_back_to_flash_high_before_any_change(self):
         old_models = os.environ.get("FAKE_AGY_MODELS")
         old_failure = os.environ.get("FAKE_AGY_FAIL_MODEL")
         os.environ["FAKE_AGY_MODELS"] = "Gemini Flash (High)\nGemini Pro (High)"
-        os.environ["FAKE_AGY_FAIL_MODEL"] = "Gemini Flash (High)"
+        os.environ["FAKE_AGY_FAIL_MODEL"] = "Gemini Pro (High)"
         self.set_changes({"src/app.py": "VALUE = 2\n"})
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="normal",
+            requested_model="Gemini Pro (High)",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+        )
         try:
             manifest = self.load(start_direct(
-                self.repo.path, ["src/app.py"], "Make the change", self.config
+                self.repo.path, ["src/app.py"], "Make the change", config
             ))
         finally:
             self.restore_env("FAKE_AGY_MODELS", old_models)
             self.restore_env("FAKE_AGY_FAIL_MODEL", old_failure)
         self.assertEqual(manifest["status"], "needs_verification")
-        self.assertEqual(manifest["selected_model"], "Gemini Pro (High)")
-        self.assertEqual(manifest["fallback"]["from"], "Gemini Flash (High)")
-        self.assertEqual(manifest["fallback"]["to"], "Gemini Pro (High)")
+        self.assertEqual(manifest["selected_model"], "Gemini Flash (High)")
+        self.assertEqual(manifest["fallback"]["from"], "Gemini Pro (High)")
+        self.assertEqual(manifest["fallback"]["to"], "Gemini Flash (High)")
         self.assertEqual(manifest["fallback"]["first_exit_code"], 9)
+
+    def test_complex_run_records_ranked_attempts_and_skips_shared_quota(self):
+        models = [
+            "Claude Opus 4.6 (Thinking)",
+            "Claude Sonnet 4.6 (Thinking)",
+            "Gemini 3.1 Pro (High)",
+            "Gemini 3.5 Flash (High)",
+        ]
+        failures = {
+            models[0]: {"exit_code": 1, "stderr": "Individual quota reached"},
+            models[2]: {"exit_code": 9, "stderr": "model unavailable"},
+        }
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="complex",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+        )
+        self.set_changes({"src/app.py": "VALUE = 2\n"})
+        with patch.dict(os.environ, {
+            "FAKE_AGY_MODELS": "\n".join(models),
+            "FAKE_AGY_FAILURES": json.dumps(failures),
+        }, clear=False):
+            manifest = self.load(start_direct(
+                self.repo.path, ["src/app.py"], "Make the change", config
+            ))
+        self.assertEqual(manifest["selected_model"], models[3])
+        self.assertEqual(
+            [attempt["model"] for attempt in manifest["attempts"]],
+            [models[0], models[2], models[3]],
+        )
+        self.assertIn(
+            {"model": models[1], "reason": "shared_quota_exhausted"},
+            manifest["skipped_models"],
+        )
+        self.assertEqual(manifest["schema_version"], 2)
 
     def test_process_start_failure_records_failed_manifest(self):
         self.set_changes({})
