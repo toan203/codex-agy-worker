@@ -40,6 +40,10 @@ def main() -> int:
         return 0
     changes = os.environ.get("FAKE_AGY_CHANGES")
     if changes is not None and "--print" in args:
+        model = args[args.index("--model") + 1]
+        if model == os.environ.get("FAKE_AGY_FAIL_MODEL"):
+            print("model unavailable", file=sys.stderr)
+            return 9
         args_file = os.environ.get("FAKE_AGY_ARGS_FILE")
         if args_file:
             with open(args_file, "w", encoding="utf-8") as handle:

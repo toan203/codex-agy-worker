@@ -14,6 +14,7 @@ RUNNER = SCRIPTS / "agy_worker.py"
 sys.path.insert(0, str(SCRIPTS))
 
 from agy_worker_lib.workflow import (  # noqa: E402
+    InvalidRunId,
     TargetMoved,
     VerificationRequired,
     WorkerConfig,
@@ -22,6 +23,7 @@ from agy_worker_lib.workflow import (  # noqa: E402
     record_verification,
     start_isolated,
 )
+from agy_worker_lib.gitops import diff_fingerprint  # noqa: E402
 
 
 class IsolatedWorkflowTests(unittest.TestCase):
@@ -110,6 +112,23 @@ class IsolatedWorkflowTests(unittest.TestCase):
         manifest_path, _ = self.start()
         with self.assertRaises(VerificationRequired):
             integrate(self.repo, Path(manifest_path).parent.name, "feat: worker change")
+
+    def test_run_id_rejects_path_traversal(self):
+        with self.assertRaises(InvalidRunId):
+            record_verification(self.repo, "../../outside", ["test"], passed=True)
+
+    def test_diff_fingerprint_hashes_symlink_itself_not_external_target(self):
+        (self.repo / "link").symlink_to("/definitely/missing/external-secret")
+        self.assertRegex(diff_fingerprint(self.repo), r"^[0-9a-f]{64}$")
+
+    def test_force_failed_cleanup_removes_preserved_worker(self):
+        manifest_path, manifest = self.start()
+        run_id = Path(manifest_path).parent.name
+        cleanup(self.repo, run_id, force_failed=True)
+        cleaned = json.loads(Path(manifest_path).read_text())
+        self.assertTrue(cleaned["cleaned_up"])
+        self.assertEqual(cleaned["status"], "abandoned")
+        self.assertFalse(Path(manifest["worker_worktree"]).exists())
 
     def test_target_movement_blocks_integration(self):
         manifest_path, _ = self.start()

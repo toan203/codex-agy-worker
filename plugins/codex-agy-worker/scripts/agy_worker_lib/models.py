@@ -6,6 +6,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Sequence
 
+from .process import sanitized_environment
+
 
 class AgyDiscoveryError(RuntimeError):
     """Raised when the installed AGY CLI cannot be inspected."""
@@ -28,7 +30,12 @@ class CapabilitySet:
 def _capture(command: Sequence[str], include_stderr: bool = False) -> str:
     try:
         completed = subprocess.run(
-            list(command), check=True, capture_output=True, text=True, timeout=30
+            list(command),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=sanitized_environment(),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise AgyDiscoveryError(f"AGY discovery failed: {exc}") from exc

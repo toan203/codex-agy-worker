@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import tempfile
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from typing import Sequence
 
 from .gitops import (
     capture_baseline,
+    branch_exists,
     changes_since,
     current_dirty_paths,
     diff_fingerprint,
@@ -20,9 +22,10 @@ from .gitops import (
     normalize_allowed_paths,
     resolve_repo,
     scope_violations,
+    worktree_paths,
 )
 from .models import discover_models, probe_capabilities, select_model
-from .process import build_agy_command, create_command_guards, run_agy
+from .process import RunResult, build_agy_command, create_command_guards, run_agy
 from .state import RunPaths, write_manifest
 
 
@@ -36,6 +39,10 @@ class VerificationRequired(RuntimeError):
 
 class TargetMoved(RuntimeError):
     """Raised when the target branch no longer points to the recorded base."""
+
+
+class InvalidRunId(RuntimeError):
+    """Raised when a run identifier is not a safe path component."""
 
 
 @dataclass(frozen=True)
@@ -69,6 +76,7 @@ def build_worker_prompt(
         "- Do not push or perform any other remote write.",
         "- Do not commit, merge, or create pull requests.",
         "- Do not use git, gh, or glab to mutate repository or remote state.",
+        "- Do not spawn subagents or delegate further; complete this as one bounded worker.",
     ]
     if execution_mode == "review":
         lines.extend(
@@ -95,6 +103,74 @@ def build_worker_prompt(
         else:
             lines.append("- Think through the steps briefly, but keep planning in the response and do not create planning files.")
     return "\n".join(lines) + "\n"
+
+
+def _run_with_optional_fallback(
+    *,
+    paths: RunPaths,
+    config: WorkerConfig,
+    capabilities: object,
+    prompt: str,
+    agy_mode: str,
+    workspace: Path,
+    baseline: object,
+    selected_model: str,
+    discovered_models: Sequence[str],
+) -> tuple[RunResult, str, list[str], dict[str, object] | None]:
+    guarded_env = create_command_guards(paths, workspace)
+
+    def invoke(model: str) -> RunResult:
+        command = build_agy_command(
+            config.agy_bin,
+            model,
+            agy_mode,
+            prompt,
+            config.print_timeout_seconds,
+            add_dirs=[str(workspace)],
+            sandbox=bool(getattr(capabilities, "has_sandbox")),
+        )
+        return run_agy(
+            command,
+            paths,
+            config.timeout_seconds,
+            cwd=workspace,
+            env=guarded_env,
+        )
+
+    result = invoke(selected_model)
+    fallback = None
+    models = list(discovered_models)
+    retryable = (
+        result.exit_code != 0
+        and not result.timed_out
+        and not result.interrupted
+        and not changes_since(baseline, workspace)
+    )
+    if retryable:
+        refreshed = discover_models(config.agy_bin)
+        alternatives = [model for model in refreshed if model != selected_model]
+        try:
+            fallback_model = select_model(alternatives, config.task_class)
+        except Exception:
+            fallback_model = None
+        if fallback_model:
+            first_stdout = paths.root / "stdout.attempt-1.txt"
+            first_stderr = paths.root / "stderr.attempt-1.txt"
+            paths.stdout.replace(first_stdout)
+            paths.stderr.replace(first_stderr)
+            first_exit = result.exit_code
+            result = invoke(fallback_model)
+            fallback = {
+                "from": selected_model,
+                "to": fallback_model,
+                "reason": "nonzero_exit_before_workspace_change",
+                "first_exit_code": first_exit,
+                "first_stdout_path": str(first_stdout),
+                "first_stderr_path": str(first_stderr),
+            }
+            selected_model = fallback_model
+            models = refreshed
+    return result, selected_model, models, fallback
 
 
 def _start(
@@ -160,22 +236,28 @@ def _start(
     }
     write_manifest(paths.manifest, manifest)
     agy_mode = "plan" if execution_mode == "review" else "accept-edits"
-    command = build_agy_command(
-        config.agy_bin,
-        model,
-        agy_mode,
-        delegated_prompt,
-        config.print_timeout_seconds,
-        add_dirs=[str(baseline.repo)],
-        sandbox=capabilities.has_sandbox,
-    )
-    result = run_agy(
-        command,
-        paths,
-        config.timeout_seconds,
-        cwd=baseline.repo,
-        env=create_command_guards(paths),
-    )
+    try:
+        result, model, models, fallback = _run_with_optional_fallback(
+            paths=paths,
+            config=config,
+            capabilities=capabilities,
+            prompt=delegated_prompt,
+            agy_mode=agy_mode,
+            workspace=baseline.repo,
+            baseline=baseline,
+            selected_model=model,
+            discovered_models=models,
+        )
+    except Exception as exc:
+        manifest.update(
+            {
+                "status": "failed",
+                "finished_at": _now(),
+                "error": {"type": type(exc).__name__, "message": str(exc)},
+            }
+        )
+        write_manifest(paths.manifest, manifest)
+        raise
     changed = changes_since(baseline)
     violations = (
         scope_violations(changed, normalized_allowed)
@@ -201,6 +283,9 @@ def _start(
             "empty_stdout": result.empty_stdout,
             "duration_seconds": result.duration_seconds,
             "termination_reason": result.termination_reason,
+            "selected_model": model,
+            "discovered_models": models,
+            "fallback": fallback,
             "changed_paths": changed,
             "scope_violations": violations,
         }
@@ -223,6 +308,8 @@ def start_direct(
 
 
 def _load_manifest(repo: Path, run_id: str) -> tuple[Path, dict[str, object]]:
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id) is None:
+        raise InvalidRunId(f"Invalid run ID: {run_id}")
     baseline = capture_baseline(repo)
     path = (
         baseline.git_common_dir
@@ -317,22 +404,28 @@ def start_isolated(
         "verification": None,
     }
     write_manifest(paths.manifest, manifest)
-    command = build_agy_command(
-        config.agy_bin,
-        model,
-        "accept-edits",
-        delegated_prompt,
-        config.print_timeout_seconds,
-        add_dirs=[str(worker)],
-        sandbox=capabilities.has_sandbox,
-    )
-    result = run_agy(
-        command,
-        paths,
-        config.timeout_seconds,
-        cwd=worker,
-        env=create_command_guards(paths),
-    )
+    try:
+        result, model, models, fallback = _run_with_optional_fallback(
+            paths=paths,
+            config=config,
+            capabilities=capabilities,
+            prompt=delegated_prompt,
+            agy_mode="accept-edits",
+            workspace=worker,
+            baseline=worker_baseline,
+            selected_model=model,
+            discovered_models=models,
+        )
+    except Exception as exc:
+        manifest.update(
+            {
+                "status": "failed",
+                "finished_at": _now(),
+                "error": {"type": type(exc).__name__, "message": str(exc)},
+            }
+        )
+        write_manifest(paths.manifest, manifest)
+        raise
     changed = changes_since(worker_baseline, worker)
     violations = scope_violations(changed, normalized_allowed)
     failed = result.exit_code != 0 or result.timed_out or result.empty_stdout
@@ -347,6 +440,9 @@ def start_isolated(
             "empty_stdout": result.empty_stdout,
             "duration_seconds": result.duration_seconds,
             "termination_reason": result.termination_reason,
+            "selected_model": model,
+            "discovered_models": models,
+            "fallback": fallback,
             "changed_paths": changed,
             "scope_violations": violations,
         }
@@ -403,6 +499,8 @@ def integrate(repo: Path, run_id: str, commit_message: str) -> None:
     if diff_fingerprint(worker) != verification.get("diff_fingerprint"):
         raise VerificationRequired("Worker diff changed after verification")
     git(worker, "add", "-A", "--", *list(manifest["allowed_paths"]))
+    if diff_fingerprint(worker) != verification.get("diff_fingerprint"):
+        raise VerificationRequired("Worker diff changed while preparing the commit")
     git(worker, "commit", "-m", commit_message)
     worker_commit = git(worker, "rev-parse", "HEAD").strip()
     git(target, "merge", "--ff-only", str(manifest["worker_branch"]))
@@ -419,15 +517,26 @@ def integrate(repo: Path, run_id: str, commit_message: str) -> None:
     write_manifest(manifest_path, manifest)
 
 
-def cleanup(repo: Path, run_id: str) -> None:
+def cleanup(repo: Path, run_id: str, force_failed: bool = False) -> None:
     manifest_path, manifest = _load_manifest(repo, run_id)
-    if not manifest.get("integrated"):
+    integrated = bool(manifest.get("integrated"))
+    if not integrated and not force_failed:
         raise UnsafeRepositoryState("Only integrated runs may be cleaned up automatically")
     target = resolve_repo(Path(str(manifest["target_worktree"])))
-    worker = str(manifest["worker_worktree"])
-    git(target, "worktree", "remove", worker)
-    git(target, "branch", "-d", str(manifest["worker_branch"]))
+    worker_path = Path(str(manifest["worker_worktree"])).resolve()
+    worker_branch = str(manifest["worker_branch"])
+    if worker_path in worktree_paths(target):
+        remove_args = ["worktree", "remove"]
+        if force_failed and not integrated:
+            remove_args.append("--force")
+        git(target, *remove_args, str(worker_path))
+    if branch_exists(target, worker_branch):
+        git(target, "branch", "-d" if integrated else "-D", worker_branch)
     manifest.update(
-        {"status": "completed", "cleaned_up": True, "cleaned_up_at": _now()}
+        {
+            "status": "completed" if integrated else "abandoned",
+            "cleaned_up": True,
+            "cleaned_up_at": _now(),
+        }
     )
     write_manifest(manifest_path, manifest)

@@ -47,6 +47,8 @@ The runner passes the prompt as one argument and stores it as an artifact. Prefe
 
 Treat implementation as an already-approved worker task. Tell AGY to use installed skills selectively for TDD, systematic debugging, and verification, but not to restart brainstorming or create a PRD, design spec, implementation plan, or process documentation unless the task explicitly requests that artifact. Direct mode requires the smallest viable patch; isolated mode may reason through a brief plan in its response without creating planning files.
 
+Keep one AGY process as one worker. Do not let AGY spawn subagents or delegate further unless the user explicitly asks Codex for a multi-worker review.
+
 ## Start a review
 
 ```bash
@@ -119,6 +121,12 @@ python3 "$runner" inspect RUN_ID --repo /absolute/repo --json
 ```
 
 Keep failed, cancelled, unsafe, conflicted, or unverified runs for inspection. Never automatically revert user changes or delete a failed worker. If attribution is unclear, stop and ask the user.
+
+After inspection, explicitly abandon a failed worker only when its changes are no longer needed:
+
+```bash
+python3 "$runner" cleanup RUN_ID --repo /absolute/repo --force-failed
+```
 
 ## Safety rules
 

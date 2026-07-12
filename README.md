@@ -14,6 +14,7 @@ Codex remains in control: it chooses a live High/Thinking model, bounds the task
 - File-backed JSON manifests for inspection and recovery.
 - Verification-gated, fast-forward-only integration and safe cleanup.
 - Read-only Git command guards that block AGY from committing, merging, pushing, or using GitHub/GitLab CLIs.
+- Sanitized worker environments that omit unrelated parent-process tokens and secrets.
 
 ## Requirements
 
@@ -76,6 +77,8 @@ The runner calls `agy models` for each run. Codex automatically chooses only a c
 
 AGY may have its own skills installed. The delegated prompt tells it to use execution-focused skills such as TDD, systematic debugging, and verification, while skipping a new brainstorming/PRD/spec/plan cycle for an already-approved worker task. Process documents are created only when the delegated task explicitly asks for them.
 
+Each AGY invocation is a single bounded worker by default; it is told not to spawn subagents. Codex decides whether a task needs additional workers.
+
 ## Run artifacts
 
 Run state is stored outside tracked project files:
@@ -97,6 +100,7 @@ Large AGY responses remain file-backed until Codex needs them. Empty stdout, tim
 - AGY's mode and sandbox flags are defense in depth, not an operating-system security boundary.
 - Review findings and claimed test results are untrusted until Codex verifies them.
 - The runner never automatically reverts user changes, rebases verified work, resolves conflicts, pushes branches, or deletes failed workers.
+- A failed isolated worker can be deleted only with the explicit `cleanup --force-failed` recovery command.
 - Direct mode refuses target files that already contain uncommitted work.
 
 ## Development

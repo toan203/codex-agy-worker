@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +70,12 @@ class DirectWorkflowTests(unittest.TestCase):
             os.environ["FAKE_AGY_CHANGES"] = self.old_changes
         self.repo.close()
 
+    def restore_env(self, key, old):
+        if old is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = old
+
     def set_changes(self, changes):
         os.environ["FAKE_AGY_CHANGES"] = json.dumps(changes)
 
@@ -106,6 +113,7 @@ class DirectWorkflowTests(unittest.TestCase):
         self.assertIn("Use installed skills selectively", delegated_prompt)
         self.assertIn("Do not run brainstorming", delegated_prompt)
         self.assertIn("Do not write a PRD", delegated_prompt)
+        self.assertIn("Do not spawn subagents", delegated_prompt)
         self.assertIn("Make the change", delegated_prompt)
 
     def test_review_fails_if_repository_changes(self):
@@ -115,6 +123,40 @@ class DirectWorkflowTests(unittest.TestCase):
         ))
         self.assertEqual(manifest["status"], "unsafe")
         self.assertEqual(manifest["changed_paths"], ["unexpected.txt"])
+
+    def test_retries_once_with_equivalent_high_model_before_any_change(self):
+        old_models = os.environ.get("FAKE_AGY_MODELS")
+        old_failure = os.environ.get("FAKE_AGY_FAIL_MODEL")
+        os.environ["FAKE_AGY_MODELS"] = "Gemini Flash (High)\nGemini Pro (High)"
+        os.environ["FAKE_AGY_FAIL_MODEL"] = "Gemini Flash (High)"
+        self.set_changes({"src/app.py": "VALUE = 2\n"})
+        try:
+            manifest = self.load(start_direct(
+                self.repo.path, ["src/app.py"], "Make the change", self.config
+            ))
+        finally:
+            self.restore_env("FAKE_AGY_MODELS", old_models)
+            self.restore_env("FAKE_AGY_FAIL_MODEL", old_failure)
+        self.assertEqual(manifest["status"], "needs_verification")
+        self.assertEqual(manifest["selected_model"], "Gemini Pro (High)")
+        self.assertEqual(manifest["fallback"]["from"], "Gemini Flash (High)")
+        self.assertEqual(manifest["fallback"]["to"], "Gemini Pro (High)")
+        self.assertEqual(manifest["fallback"]["first_exit_code"], 9)
+
+    def test_process_start_failure_records_failed_manifest(self):
+        self.set_changes({})
+        with patch("agy_worker_lib.workflow.run_agy", side_effect=OSError("cannot start")):
+            with self.assertRaisesRegex(OSError, "cannot start"):
+                start_direct(
+                    self.repo.path, ["src/app.py"], "Make the change", self.config
+                )
+        manifests = sorted(
+            (self.repo.path / ".git" / "codex-agy-worker" / "runs").glob("*/manifest.json")
+        )
+        self.assertTrue(manifests)
+        manifest = self.load(manifests[-1])
+        self.assertEqual(manifest["status"], "failed")
+        self.assertEqual(manifest["error"]["type"], "OSError")
 
 
 if __name__ == "__main__":

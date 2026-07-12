@@ -58,6 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     cleanup_parser = subparsers.add_parser("cleanup")
     cleanup_parser.add_argument("run_id")
     cleanup_parser.add_argument("--repo", default=".")
+    cleanup_parser.add_argument("--force-failed", action="store_true")
     return parser
 
 
@@ -139,7 +140,7 @@ def main() -> int:
         print(f"integrated {args.run_id}")
         return 0
     if args.command == "cleanup":
-        cleanup(Path(args.repo), args.run_id)
+        cleanup(Path(args.repo), args.run_id, force_failed=args.force_failed)
         print(f"cleaned {args.run_id}")
         return 0
     baseline = capture_baseline(Path(args.repo))

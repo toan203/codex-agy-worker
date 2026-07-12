@@ -14,6 +14,21 @@ from typing import Mapping, Sequence
 from .state import RunPaths
 
 
+SAFE_ENVIRONMENT_KEYS = {
+    "HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG",
+    "LC_ALL", "LC_CTYPE", "TERM", "NO_COLOR", "SSL_CERT_FILE",
+    "SSL_CERT_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+}
+
+
+def sanitized_environment() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key in SAFE_ENVIRONMENT_KEYS or key.startswith("FAKE_AGY_")
+    }
+
+
 @dataclass(frozen=True)
 class RunResult:
     exit_code: int
@@ -113,7 +128,7 @@ def build_agy_command(
     return command
 
 
-def create_command_guards(paths: RunPaths) -> dict[str, str]:
+def create_command_guards(paths: RunPaths, workspace: Path) -> dict[str, str]:
     real_git = shutil.which("git")
     if real_git is None:
         raise RuntimeError("git was not found on PATH")
@@ -121,7 +136,8 @@ def create_command_guards(paths: RunPaths) -> dict[str, str]:
     guard_bin.mkdir(mode=0o700)
     guard = guard_bin / "command-guard.py"
     guard.write_text(
-        """#!/usr/bin/env python3
+        "#!/usr/bin/env python3\nREAL_GIT = " + repr(real_git) + "\nWORKSPACE = "
+        + repr(str(workspace.resolve())) + "\n" + """
 import os
 import sys
 
@@ -137,13 +153,25 @@ subcommand = None
 while i < len(args):
     arg = args[i]
     if arg in {"--version", "--help", "-h"}:
-        os.execv(os.environ["AGY_WORKER_REAL_GIT"], [os.environ["AGY_WORKER_REAL_GIT"], *args])
-    if arg in {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}:
+        os.execv(REAL_GIT, [REAL_GIT, *args])
+    if arg in {"-c", "--config-env"}:
+        print(f"git {arg} blocked by codex-agy-worker: config injection is disabled", file=sys.stderr)
+        raise SystemExit(97)
+    if arg == "-C":
+        if i + 1 >= len(args):
+            print("git -C blocked: missing directory", file=sys.stderr)
+            raise SystemExit(97)
+        candidate = os.path.realpath(args[i + 1])
+        if os.path.commonpath([WORKSPACE, candidate]) != WORKSPACE:
+            print("git -C blocked: directory is outside the worker workspace", file=sys.stderr)
+            raise SystemExit(97)
         i += 2
         continue
-    if arg.startswith(("--git-dir=", "--work-tree=", "--namespace=", "--config-env=")):
-        i += 1
-        continue
+    if arg in {"--git-dir", "--work-tree", "--namespace"} or arg.startswith(
+        ("--git-dir=", "--work-tree=", "--namespace=", "--config-env=")
+    ):
+        print(f"git {arg} blocked by codex-agy-worker", file=sys.stderr)
+        raise SystemExit(97)
     if arg == "--":
         i += 1
         continue
@@ -155,17 +183,16 @@ while i < len(args):
 if subcommand not in safe:
     print(f"git {subcommand or '<unknown>'} blocked by codex-agy-worker read-only Git guard", file=sys.stderr)
     raise SystemExit(97)
-os.execv(os.environ["AGY_WORKER_REAL_GIT"], [os.environ["AGY_WORKER_REAL_GIT"], *args])
+os.execv(REAL_GIT, [REAL_GIT, *args])
 """,
         encoding="utf-8",
     )
     guard.chmod(0o700)
     for name in ("git", "gh", "glab"):
         (guard_bin / name).symlink_to(guard.name)
-    env = os.environ.copy()
+    env = sanitized_environment()
     env.update(
         {
-            "AGY_WORKER_REAL_GIT": real_git,
             "GIT_TERMINAL_PROMPT": "0",
             "PYTHONDONTWRITEBYTECODE": "1",
             "PATH": str(guard_bin) + os.pathsep + env.get("PATH", ""),

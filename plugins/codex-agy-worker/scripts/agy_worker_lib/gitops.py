@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +56,8 @@ def current_dirty_paths(repo: Path) -> list[str]:
 
 def _hash_path(repo: Path, relative: str) -> str:
     path = repo / relative
+    if path.is_symlink():
+        return hashlib.sha256(os.readlink(path).encode()).hexdigest()
     if not path.exists():
         return "<missing>"
     if path.is_dir():
@@ -129,8 +132,28 @@ def diff_fingerprint(repo: Path) -> str:
         if path
     ]
     for relative in sorted(untracked):
+        path = target / relative
         digest.update(relative.encode())
         digest.update(b"\0")
-        digest.update((target / relative).read_bytes())
+        if path.is_symlink():
+            digest.update(os.readlink(path).encode())
+        else:
+            digest.update(path.read_bytes())
         digest.update(b"\0")
     return digest.hexdigest()
+
+
+def worktree_paths(repo: Path) -> set[Path]:
+    records = git(resolve_repo(repo), "worktree", "list", "--porcelain").splitlines()
+    return {
+        Path(line.removeprefix("worktree ")).resolve()
+        for line in records
+        if line.startswith("worktree ")
+    }
+
+
+def branch_exists(repo: Path, branch: str) -> bool:
+    completed = subprocess.run(
+        ["git", "-C", str(resolve_repo(repo)), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"]
+    )
+    return completed.returncode == 0

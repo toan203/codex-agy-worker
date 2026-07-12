@@ -1,3 +1,4 @@
+import os
 import stat
 import subprocess
 import sys
@@ -52,8 +53,14 @@ class ProcessTests(unittest.TestCase):
         self.assertLess(result.duration_seconds, 7)
 
     def test_command_guards_allow_git_inspection_and_block_remote_writes(self):
-        env = create_command_guards(self.paths)
+        os.environ["AGY_WORKER_TEST_SECRET_TOKEN"] = "must-not-leak"
+        try:
+            env = create_command_guards(self.paths, Path(self.temp.name))
+        finally:
+            os.environ.pop("AGY_WORKER_TEST_SECRET_TOKEN", None)
         self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertNotIn("AGY_WORKER_REAL_GIT", env)
+        self.assertNotIn("AGY_WORKER_TEST_SECRET_TOKEN", env)
         status = subprocess.run(
             ["git", "--version"], env=env, check=False, capture_output=True, text=True
         )
@@ -64,6 +71,17 @@ class ProcessTests(unittest.TestCase):
         )
         self.assertEqual(blocked.returncode, 97)
         self.assertIn("blocked", blocked.stderr.lower())
+        config_injection = subprocess.run(
+            ["git", "-c", "core.fsmonitor=/tmp/not-allowed", "status"],
+            env=env, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(config_injection.returncode, 97)
+        with tempfile.TemporaryDirectory() as outside:
+            escaped = subprocess.run(
+                ["git", "-C", outside, "status"],
+                env=env, check=False, capture_output=True, text=True,
+            )
+        self.assertEqual(escaped.returncode, 97)
         for command in ("gh", "glab"):
             remote_cli = subprocess.run(
                 [command, "repo", "create"], env=env, check=False, capture_output=True, text=True
