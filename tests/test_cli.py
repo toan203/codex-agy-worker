@@ -1,4 +1,5 @@
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -52,6 +53,36 @@ class DoctorCliTests(unittest.TestCase):
         self.assertTrue(payload["git_available"])
         self.assertTrue(payload["capabilities"]["mode"])
         self.assertEqual(payload["repository"], str(self.repo.resolve()))
+
+    def test_cli_starts_direct_run_and_inspects_manifest(self):
+        subprocess.run(["git", "-C", str(self.repo), "config", "user.name", "Test"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "config", "user.email", "test@example.com"], check=True)
+        target = self.repo / "app.py"
+        target.write_text("VALUE = 1\n")
+        subprocess.run(["git", "-C", str(self.repo), "add", "app.py"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-m", "initial"], check=True, capture_output=True)
+        env = os.environ.copy()
+        env["FAKE_AGY_CHANGES"] = json.dumps({"app.py": "VALUE = 2\n"})
+        started = subprocess.run(
+            [
+                sys.executable, str(RUNNER), "--agy-bin", str(self.fake),
+                "start", "--repo", str(self.repo), "--execution", "direct",
+                "--allow", "app.py", "--prompt", "Change the value", "--task-class", "small",
+            ],
+            env=env, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(started.returncode, 0, started.stderr)
+        manifest_path = Path(started.stdout.strip())
+        run_id = json.loads(manifest_path.read_text())["run_id"]
+        inspected = subprocess.run(
+            [
+                sys.executable, str(RUNNER), "inspect", run_id,
+                "--repo", str(self.repo), "--json",
+            ],
+            check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(inspected.returncode, 0, inspected.stderr)
+        self.assertEqual(json.loads(inspected.stdout)["status"], "needs_verification")
 
 
 if __name__ == "__main__":

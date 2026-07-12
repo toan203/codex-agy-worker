@@ -1,0 +1,113 @@
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "plugins" / "codex-agy-worker" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+from agy_worker_lib.workflow import (  # noqa: E402
+    UnsafeRepositoryState,
+    WorkerConfig,
+    start_direct,
+    start_review,
+)
+
+
+class TemporaryRepository:
+    def __init__(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name)
+        self.git("init", "-b", "main")
+        self.git("config", "user.name", "Test User")
+        self.git("config", "user.email", "test@example.com")
+        self.write("src/app.py", "VALUE = 1\n")
+        self.write("README.md", "clean\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "initial")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.path), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def write(self, relative, content):
+        path = self.path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def close(self):
+        self.temp.cleanup()
+
+
+class DirectWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = TemporaryRepository()
+        self.fake = ROOT / "tests" / "fake_agy.py"
+        self.fake.chmod(self.fake.stat().st_mode | stat.S_IXUSR)
+        self.config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="small",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+        )
+        self.old_changes = os.environ.get("FAKE_AGY_CHANGES")
+
+    def tearDown(self):
+        if self.old_changes is None:
+            os.environ.pop("FAKE_AGY_CHANGES", None)
+        else:
+            os.environ["FAKE_AGY_CHANGES"] = self.old_changes
+        self.repo.close()
+
+    def set_changes(self, changes):
+        os.environ["FAKE_AGY_CHANGES"] = json.dumps(changes)
+
+    def load(self, manifest_path):
+        return json.loads(Path(manifest_path).read_text())
+
+    def test_direct_rejects_dirty_allowed_file(self):
+        self.repo.write("src/app.py", "user change\n")
+        with self.assertRaisesRegex(UnsafeRepositoryState, "already modified"):
+            start_direct(
+                self.repo.path, ["src/app.py"], "Make the change", self.config
+            )
+
+    def test_direct_flags_out_of_scope_changes(self):
+        self.set_changes({"src/app.py": "VALUE = 2\n", "README.md": "bad\n"})
+        manifest = self.load(start_direct(
+            self.repo.path, ["src/app.py"], "Make the change", self.config
+        ))
+        self.assertEqual(manifest["scope_violations"], ["README.md"])
+        self.assertEqual(manifest["status"], "unsafe")
+
+    def test_direct_clean_scoped_change_needs_codex_verification(self):
+        self.set_changes({"src/app.py": "VALUE = 2\n"})
+        manifest = self.load(start_direct(
+            self.repo.path, ["src/app.py"], "Make the change", self.config
+        ))
+        self.assertEqual(manifest["changed_paths"], ["src/app.py"])
+        self.assertEqual(manifest["status"], "needs_verification")
+        self.assertEqual(manifest["execution_mode"], "direct")
+        self.assertFalse(manifest["committed"])
+
+    def test_review_fails_if_repository_changes(self):
+        self.set_changes({"unexpected.txt": "bad\n"})
+        manifest = self.load(start_review(
+            self.repo.path, "Review this repository", self.config
+        ))
+        self.assertEqual(manifest["status"], "unsafe")
+        self.assertEqual(manifest["changed_paths"], ["unexpected.txt"])
+
+
+if __name__ == "__main__":
+    unittest.main()

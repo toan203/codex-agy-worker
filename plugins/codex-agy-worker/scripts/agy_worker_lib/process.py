@@ -7,6 +7,7 @@ import signal
 import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Sequence
 
 from .state import RunPaths
@@ -41,7 +42,10 @@ def _terminate_group(process: subprocess.Popen[bytes], grace_seconds: float = 1.
 
 
 def run_agy(
-    command: Sequence[str], paths: RunPaths, timeout_seconds: float
+    command: Sequence[str],
+    paths: RunPaths,
+    timeout_seconds: float,
+    cwd: Path | None = None,
 ) -> RunResult:
     started = time.monotonic()
     timed_out = False
@@ -54,6 +58,7 @@ def run_agy(
             stdout=stdout,
             stderr=stderr,
             start_new_session=True,
+            cwd=cwd,
         )
         try:
             process.wait(timeout=timeout_seconds)

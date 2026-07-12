@@ -1,0 +1,115 @@
+"""Safe Git inspection primitives for supervised worker runs."""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Sequence
+
+
+class GitOperationError(RuntimeError):
+    """Raised when a required Git invariant cannot be established."""
+
+
+@dataclass(frozen=True)
+class GitBaseline:
+    repo: Path
+    git_common_dir: Path
+    commit: str
+    branch: str
+    dirty_paths: tuple[str, ...]
+    path_hashes: dict[str, str]
+
+
+def git(repo: Path, *args: str) -> str:
+    completed = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True
+    )
+    if completed.returncode != 0:
+        message = completed.stderr.strip() or completed.stdout.strip()
+        raise GitOperationError(f"git {' '.join(args)} failed: {message}")
+    return completed.stdout
+
+
+def resolve_repo(path: Path) -> Path:
+    return Path(git(path.resolve(), "rev-parse", "--show-toplevel").strip()).resolve()
+
+
+def _dirty_paths(repo: Path) -> set[str]:
+    paths: set[str] = set()
+    commands = (
+        ("diff", "--name-only", "-z"),
+        ("diff", "--cached", "--name-only", "-z"),
+        ("ls-files", "--others", "--exclude-standard", "-z"),
+    )
+    for command in commands:
+        paths.update(path for path in git(repo, *command).split("\0") if path)
+    return paths
+
+
+def _hash_path(repo: Path, relative: str) -> str:
+    path = repo / relative
+    if not path.exists():
+        return "<missing>"
+    if path.is_dir():
+        return "<directory>"
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def capture_baseline(path: Path) -> GitBaseline:
+    repo = resolve_repo(path)
+    common_raw = git(repo, "rev-parse", "--git-common-dir").strip()
+    common = Path(common_raw)
+    if not common.is_absolute():
+        common = repo / common
+    dirty = _dirty_paths(repo)
+    branch = git(repo, "branch", "--show-current").strip()
+    commit = git(repo, "rev-parse", "HEAD").strip()
+    return GitBaseline(
+        repo=repo,
+        git_common_dir=common.resolve(),
+        commit=commit,
+        branch=branch,
+        dirty_paths=tuple(sorted(dirty)),
+        path_hashes={relative: _hash_path(repo, relative) for relative in dirty},
+    )
+
+
+def changes_since(baseline: GitBaseline, repo: Path | None = None) -> list[str]:
+    target = repo or baseline.repo
+    after = _dirty_paths(target)
+    candidates = set(baseline.dirty_paths) | after
+    changed = {
+        path
+        for path in candidates
+        if baseline.path_hashes.get(path, "<clean>") != (
+            _hash_path(target, path) if path in after else "<clean>"
+        )
+    }
+    return sorted(changed)
+
+
+def normalize_allowed_paths(repo: Path, paths: Sequence[str]) -> list[str]:
+    normalized: list[str] = []
+    for raw in paths:
+        candidate = Path(raw)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            raise GitOperationError(f"Allowed path must be repository-relative: {raw}")
+        resolved = (repo / candidate).resolve()
+        try:
+            relative = resolved.relative_to(repo.resolve()).as_posix()
+        except ValueError as exc:
+            raise GitOperationError(f"Allowed path escapes repository: {raw}") from exc
+        normalized.append(relative)
+    if not normalized:
+        raise GitOperationError("At least one allowed path is required")
+    return sorted(set(normalized))
+
+
+def scope_violations(changed: Sequence[str], allowed: Sequence[str]) -> list[str]:
+    def permitted(path: str) -> bool:
+        return any(path == root or path.startswith(root.rstrip("/") + "/") for root in allowed)
+
+    return sorted(path for path in changed if not permitted(path))

@@ -9,7 +9,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from agy_worker_lib.gitops import capture_baseline
 from agy_worker_lib.models import discover_models, probe_capabilities
+from agy_worker_lib.workflow import WorkerConfig, start_direct, start_review
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -21,6 +23,20 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--json", action="store_true")
     models = subparsers.add_parser("models")
     models.add_argument("--json", action="store_true")
+    start = subparsers.add_parser("start")
+    start.add_argument("--repo", default=".")
+    start.add_argument("--execution", choices=("review", "direct"), required=True)
+    start.add_argument("--allow", action="append", default=[])
+    start.add_argument("--prompt", required=True)
+    start.add_argument("--task-class", choices=("small", "normal", "complex"), default="normal")
+    start.add_argument("--model")
+    start.add_argument("--timeout", type=float, default=600)
+    start.add_argument("--print-timeout", type=float, default=540)
+    inspect = subparsers.add_parser("inspect")
+    inspect.add_argument("run_id")
+    inspect.add_argument("--repo", default=".")
+    inspect.add_argument("--json", action="store_true")
+    inspect.add_argument("--show-output", action="store_true")
     return parser
 
 
@@ -67,11 +83,45 @@ def main() -> int:
     args = build_parser().parse_args()
     if args.command == "doctor":
         return _doctor(args)
-    models = discover_models(args.agy_bin)
+    if args.command == "models":
+        models = discover_models(args.agy_bin)
+        if args.json:
+            print(json.dumps(models, indent=2))
+        else:
+            print("\n".join(models))
+        return 0
+    if args.command == "start":
+        config = WorkerConfig(
+            agy_bin=args.agy_bin,
+            task_class=args.task_class,
+            requested_model=args.model,
+            timeout_seconds=args.timeout,
+            print_timeout_seconds=args.print_timeout,
+        )
+        if args.execution == "review":
+            manifest = start_review(Path(args.repo), args.prompt, config)
+        else:
+            manifest = start_direct(Path(args.repo), args.allow, args.prompt, config)
+        print(manifest)
+        return 0
+    baseline = capture_baseline(Path(args.repo))
+    manifest_path = (
+        baseline.git_common_dir
+        / "codex-agy-worker"
+        / "runs"
+        / args.run_id
+        / "manifest.json"
+    )
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     if args.json:
-        print(json.dumps(models, indent=2))
+        print(json.dumps(payload, indent=2, sort_keys=True))
     else:
-        print("\n".join(models))
+        print(f"run={payload['run_id']} status={payload['status']} model={payload['selected_model']}")
+        print("changed=" + ",".join(payload.get("changed_paths", [])))
+        print(f"stdout={payload['stdout_path']}")
+        print(f"stderr={payload['stderr_path']}")
+        if args.show_output:
+            print(Path(payload["stdout_path"]).read_text(encoding="utf-8"))
     return 0
 
 

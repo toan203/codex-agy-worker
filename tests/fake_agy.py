@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import json
 import subprocess
 import sys
 import time
@@ -36,6 +37,15 @@ def main() -> int:
     if args == ["models"]:
         print(os.environ.get("FAKE_AGY_MODELS", "Gemini 3.5 Flash (High)"))
         return 0
+    changes = os.environ.get("FAKE_AGY_CHANGES")
+    if changes is not None and "--print" in args:
+        for relative, content in json.loads(changes).items():
+            path = os.path.abspath(relative)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(content)
+        print(os.environ.get("FAKE_AGY_RESPONSE", "implemented"))
+        return int(os.environ.get("FAKE_AGY_EXIT_CODE", "0"))
     print("unsupported fake invocation", file=sys.stderr)
     return 2
 
