@@ -1,0 +1,128 @@
+---
+name: agy-worker
+description: Delegate code review, second opinions, debugging, planning, and implementation to the local Antigravity CLI (agy) as a supervised Codex worker. Use when the user asks Codex to call AGY or Antigravity, asks for an AGY review, wants AGY to implement code, or when Codex needs a bounded direct or isolated worker for an independent coding pass.
+---
+
+# AGY Worker
+
+Use AGY as a worker while keeping Codex responsible for scope, verification, integration, and cleanup.
+
+## Locate the runner
+
+Resolve the installed runner from this skill, never from the repository being changed:
+
+```bash
+skill_path="/absolute/path/to/skills/agy-worker/SKILL.md"
+plugin_root="$(cd "$(dirname "$skill_path")/../.." && pwd)"
+runner="$plugin_root/scripts/agy_worker.py"
+```
+
+Run `python3 "$runner" doctor --repo /absolute/repo --json` before the first delegation in each Codex task. Do not install, update, authenticate, or reconfigure AGY unless the user explicitly asks.
+
+## Select the execution mode
+
+Choose one mode:
+
+- `review`: inspect code without writing. Treat AGY output as advice and verify every useful finding locally.
+- `direct`: edit the current worktree only for a small, localized change, normally no more than three files.
+- `isolated`: use a dedicated worker branch and linked worktree for every task that does not clearly qualify for direct mode.
+
+Use direct mode only when allowed paths are explicit, verification is quick, and target files have no pre-existing changes. Never use direct mode for migrations, dependencies, CI, authentication, security-sensitive behavior, build or release configuration, or broad refactoring.
+
+## Discover and select a model
+
+Run `agy models` through `doctor` or the runner for every new run. Do not rely on model names remembered from earlier tasks. Let the runner select only a High or Thinking model:
+
+- `small`: quick review or localized direct patch;
+- `normal`: normal review or implementation;
+- `complex`: security, architecture, difficult debugging, or a retry after an inadequate result.
+
+Pass `--model "exact live model name"` only when the user explicitly selects a currently available model. Do not silently fall back to Medium or Low.
+
+## Construct a bounded prompt
+
+Include the objective, acceptance criteria, allowed paths, required checks, and response requirements. Tell AGY not to commit, merge, push, or edit outside scope. Avoid secrets and unrelated private data.
+
+The runner passes the prompt as one argument and stores it as an artifact. Prefer a concise contract over copying repository contents into the prompt.
+
+## Start a review
+
+```bash
+python3 "$runner" start \
+  --repo /absolute/repo \
+  --execution review \
+  --task-class normal \
+  --prompt "Review the requested change. Do not modify files. Return concrete findings with paths and evidence."
+```
+
+After completion, inspect the manifest and stdout artifact. Confirm Git state is unchanged. Separate confirmed local facts from AGY suggestions.
+
+## Start a direct implementation
+
+List every allowed path before invocation:
+
+```bash
+python3 "$runner" start \
+  --repo /absolute/repo \
+  --execution direct \
+  --task-class small \
+  --allow src/example.py \
+  --prompt "Implement the bounded change in src/example.py and run the focused test. Do not commit."
+```
+
+Stop if the runner rejects dirty targets or reports a scope violation. After AGY returns, review the complete diff and run independent verification. Direct mode never commits automatically.
+
+## Start an isolated implementation
+
+```bash
+python3 "$runner" start \
+  --repo /absolute/repo \
+  --execution isolated \
+  --task-class normal \
+  --allow src/ \
+  --allow tests/ \
+  --prompt "Implement the requested change only in src/ and tests/. Do not commit, merge, or push."
+```
+
+Use the printed manifest path to find the run ID and worker worktree. Inspect the complete worker diff and run the relevant tests yourself inside that worktree.
+
+Record verification only after tests pass:
+
+```bash
+python3 "$runner" verify RUN_ID \
+  --repo /absolute/repo \
+  --passed \
+  --command "python3 -m unittest discover -s tests -p 'test_*.py'"
+```
+
+Integrate only when the target branch has not moved and the verified diff is unchanged:
+
+```bash
+python3 "$runner" integrate RUN_ID \
+  --repo /absolute/repo \
+  --message "feat: describe the verified change"
+```
+
+Integration is fast-forward only. After successful integration, remove the worker branch and worktree:
+
+```bash
+python3 "$runner" cleanup RUN_ID --repo /absolute/repo
+```
+
+## Inspect and recover
+
+```bash
+python3 "$runner" inspect RUN_ID --repo /absolute/repo
+python3 "$runner" inspect RUN_ID --repo /absolute/repo --json
+```
+
+Keep failed, cancelled, unsafe, conflicted, or unverified runs for inspection. Never automatically revert user changes or delete a failed worker. If attribution is unclear, stop and ask the user.
+
+## Safety rules
+
+- Never pass `--dangerously-skip-permissions`.
+- Never accept an empty successful stdout response as approval.
+- Never treat AGY's statement that tests passed as independent verification.
+- Never integrate out-of-scope changes.
+- Never rebase or resolve target movement automatically after verification.
+- Never cleanup an isolated worker before successful integration.

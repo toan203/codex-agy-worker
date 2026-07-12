@@ -1,18 +1,32 @@
 {
   "name": "codex-agy-worker",
   "version": "0.1.0",
-  "description": "Codex Agy Worker plugin",
+  "description": "Use Antigravity CLI as a supervised Codex review and coding worker.",
   "author": {
-    "name": "Local developer"
+    "name": "Toan Nguyen",
+    "url": "https://github.com/toan203"
   },
+  "homepage": "https://github.com/toan203/codex-agy-worker",
+  "repository": "https://github.com/toan203/codex-agy-worker",
+  "license": "MIT",
+  "keywords": ["codex", "agy", "antigravity", "code-review", "coding-agent"],
   "skills": "./skills/",
   "interface": {
-    "displayName": "Codex Agy Worker",
-    "shortDescription": "Use Codex Agy Worker in Codex.",
-    "longDescription": "Codex Agy Worker adds a local Codex plugin scaffold.",
-    "developerName": "Local developer",
-    "category": "Productivity",
-    "capabilities": [],
-    "defaultPrompt": "Help me use Codex Agy Worker."
+    "displayName": "Codex AGY Worker",
+    "shortDescription": "Delegate supervised review and coding tasks to AGY.",
+    "longDescription": "Run AGY as a supervised Codex worker with dynamic model discovery, direct patches, isolated git worktrees, verification gates, and safe cleanup.",
+    "developerName": "toan203",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read-only AGY reviews",
+      "Bounded direct implementation",
+      "Isolated worktree implementation",
+      "Verified fast-forward integration"
+    ],
+    "defaultPrompt": [
+      "Use AGY to review the current change.",
+      "Delegate this small patch to AGY safely.",
+      "Use an isolated AGY worker for this task."
+    ]
   }
 }

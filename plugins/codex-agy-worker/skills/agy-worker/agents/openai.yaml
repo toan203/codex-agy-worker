@@ -1,0 +1,4 @@
+interface:
+  display_name: "AGY Worker"
+  short_description: "Delegate review and coding work to AGY"
+  default_prompt: "Use $agy-worker to delegate this task safely to AGY."
