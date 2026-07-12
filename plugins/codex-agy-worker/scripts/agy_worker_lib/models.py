@@ -25,13 +25,15 @@ class CapabilitySet:
     has_sandbox: bool
 
 
-def _capture(command: Sequence[str]) -> str:
+def _capture(command: Sequence[str], include_stderr: bool = False) -> str:
     try:
         completed = subprocess.run(
             list(command), check=True, capture_output=True, text=True, timeout=30
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise AgyDiscoveryError(f"AGY discovery failed: {exc}") from exc
+    if include_stderr:
+        return completed.stdout + completed.stderr
     return completed.stdout
 
 
@@ -41,7 +43,7 @@ def discover_models(agy_bin: str) -> list[str]:
 
 def probe_capabilities(agy_bin: str) -> CapabilitySet:
     version = _capture([agy_bin, "--version"]).strip()
-    help_text = _capture([agy_bin, "--help"])
+    help_text = _capture([agy_bin, "--help"], include_stderr=True)
     return CapabilitySet(
         version=version,
         has_print="--print" in help_text,

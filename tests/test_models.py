@@ -70,6 +70,19 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(capabilities.has_mode)
         self.assertTrue(capabilities.has_sandbox)
 
+    def test_probe_reads_go_flag_help_from_stderr(self):
+        old = os.environ.get("FAKE_AGY_HELP_STREAM")
+        os.environ["FAKE_AGY_HELP_STREAM"] = "stderr"
+        try:
+            capabilities = probe_capabilities(str(self.fake))
+        finally:
+            if old is None:
+                os.environ.pop("FAKE_AGY_HELP_STREAM", None)
+            else:
+                os.environ["FAKE_AGY_HELP_STREAM"] = old
+        self.assertTrue(capabilities.has_print)
+        self.assertTrue(capabilities.has_mode)
+
 
 if __name__ == "__main__":
     unittest.main()
