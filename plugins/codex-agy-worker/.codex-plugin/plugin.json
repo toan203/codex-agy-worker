@@ -1,6 +1,6 @@
 {
   "name": "codex-agy-worker",
-  "version": "0.1.0",
+  "version": "0.1.0+codex.20260712092048",
   "description": "Use Antigravity CLI as a supervised Codex review and coding worker.",
   "author": {
     "name": "Toan Nguyen",
@@ -9,7 +9,13 @@
   "homepage": "https://github.com/toan203/codex-agy-worker",
   "repository": "https://github.com/toan203/codex-agy-worker",
   "license": "MIT",
-  "keywords": ["codex", "agy", "antigravity", "code-review", "coding-agent"],
+  "keywords": [
+    "codex",
+    "agy",
+    "antigravity",
+    "code-review",
+    "coding-agent"
+  ],
   "skills": "./skills/",
   "interface": {
     "displayName": "Codex AGY Worker",
