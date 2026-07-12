@@ -167,6 +167,7 @@ os.execv(os.environ["AGY_WORKER_REAL_GIT"], [os.environ["AGY_WORKER_REAL_GIT"], 
         {
             "AGY_WORKER_REAL_GIT": real_git,
             "GIT_TERMINAL_PROMPT": "0",
+            "PYTHONDONTWRITEBYTECODE": "1",
             "PATH": str(guard_bin) + os.pathsep + env.get("PATH", ""),
         }
     )

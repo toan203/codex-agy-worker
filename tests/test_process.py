@@ -53,6 +53,7 @@ class ProcessTests(unittest.TestCase):
 
     def test_command_guards_allow_git_inspection_and_block_remote_writes(self):
         env = create_command_guards(self.paths)
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
         status = subprocess.run(
             ["git", "--version"], env=env, check=False, capture_output=True, text=True
         )
