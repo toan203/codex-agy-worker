@@ -36,6 +36,7 @@ class SkillContractTests(unittest.TestCase):
             "nonempty Codex reason",
             "/teamwork",
             "Gemini High",
+            "headless permission",
         )
         for phrase in required_phrases:
             self.assertIn(phrase, text)

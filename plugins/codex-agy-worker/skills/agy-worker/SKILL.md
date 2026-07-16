@@ -71,6 +71,8 @@ python3 "$runner" start \
 
 After completion, inspect the manifest and stdout artifact. Confirm Git state is unchanged. Separate confirmed local facts from AGY suggestions.
 
+If AGY exits without stdout because headless mode auto-denied a tool permission, the runner writes a structured headless permission request into stdout and records `headless_permission_denied` in the attempt classification. Treat that as a failed run that needs a targeted AGY permission rule or a separately approved permission-bypass contract, not as review output.
+
 ## Start a direct implementation
 
 List every allowed path before invocation:
@@ -148,6 +150,7 @@ python3 "$runner" cleanup RUN_ID --repo /absolute/repo --force-failed
 - Keep the runner's read-only Git and remote-CLI command guards enabled for every AGY invocation.
 - Treat any Git guard command-execution hook violation as terminal; do not fallback to another model.
 - Never accept an empty successful stdout response as approval.
+- Treat a synthesized headless permission stdout as a permission request, not as AGY's review or implementation result.
 - Never treat AGY's statement that tests passed as independent verification.
 - Never integrate out-of-scope changes.
 - Never rebase or resolve target movement automatically after verification.

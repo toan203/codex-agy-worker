@@ -129,6 +129,43 @@ class DirectWorkflowTests(unittest.TestCase):
         self.assertEqual(manifest["status"], "unsafe")
         self.assertEqual(manifest["changed_paths"], ["unexpected.txt"])
 
+    def test_review_surfaces_headless_permission_denial_in_stdout(self):
+        models = ["Gemini 3.1 Pro (High)"]
+        stderr = (
+            'jetski: no output produced - a tool required the "command" '
+            "permission that headless mode cannot prompt for, so it was auto-denied. "
+            "Add an allow-rule under permissions.allow in settings.json."
+        )
+        self.set_changes({})
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="normal",
+            requested_model=models[0],
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+        )
+        with patch.dict(os.environ, {
+            "FAKE_AGY_MODELS": "\n".join(models),
+            "FAKE_AGY_FAILURES": json.dumps({
+                models[0]: {"exit_code": 0, "stderr": stderr}
+            }),
+        }, clear=False):
+            manifest = self.load(start_review(
+                self.repo.path, "Review this repository", config
+            ))
+        self.assertEqual(manifest["status"], "failed")
+        self.assertFalse(manifest["empty_stdout"])
+        self.assertEqual(
+            manifest["attempts"][0]["classification"],
+            "headless_permission_denied",
+        )
+        stdout = Path(manifest["stdout_path"]).read_text()
+        archived_stdout = Path(manifest["attempts"][0]["stdout_path"]).read_text()
+        for text in (stdout, archived_stdout):
+            self.assertIn("AGY headless permission required", text)
+            self.assertIn("Required permission: command", text)
+            self.assertIn("permissions.allow", text)
+
     def test_pro_high_falls_back_to_flash_high_before_any_change(self):
         old_models = os.environ.get("FAKE_AGY_MODELS")
         old_failure = os.environ.get("FAKE_AGY_FAIL_MODEL")

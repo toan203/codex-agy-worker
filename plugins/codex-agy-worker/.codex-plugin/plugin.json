@@ -1,6 +1,6 @@
 {
   "name": "codex-agy-worker",
-  "version": "0.1.0+codex.20260716064823",
+  "version": "0.1.0+codex.20260716144425",
   "description": "Use Antigravity CLI as a supervised Codex review and coding worker.",
   "author": {
     "name": "Toan Nguyen",

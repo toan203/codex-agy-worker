@@ -8,7 +8,7 @@ import re
 import secrets
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
@@ -156,6 +156,31 @@ def build_worker_prompt(
     return "\n".join(lines) + "\n"
 
 
+def _headless_permission_denial(stderr_text: str) -> tuple[str | None, str | None]:
+    lowered = stderr_text.lower()
+    if (
+        "no output produced" not in lowered
+        or "headless mode cannot prompt" not in lowered
+        or "auto-denied" not in lowered
+    ):
+        return None, None
+    match = re.search(r'required the "([^"]+)" permission', stderr_text)
+    permission = match.group(1) if match else "unknown"
+    message = "\n".join(
+        [
+            "AGY headless permission required.",
+            f"Required permission: {permission}",
+            "AGY exited without a final stdout response because headless mode auto-denied a tool permission.",
+            "Add a targeted permissions.allow rule in AGY settings, or re-run an explicitly approved worker with --dangerously-skip-permissions when the task contract allows it.",
+            "",
+            "Original AGY stderr:",
+            stderr_text.strip(),
+            "",
+        ]
+    )
+    return permission, message
+
+
 def _run_with_optional_fallback(
     *,
     paths: RunPaths,
@@ -209,12 +234,18 @@ def _run_with_optional_fallback(
         workspace_changed = bool(changes_since(baseline, workspace))
         stderr_text = paths.stderr.read_text(encoding="utf-8", errors="replace")
         lowered = stderr_text.lower()
+        denied_permission, permission_stdout = _headless_permission_denial(stderr_text)
+        if result.empty_stdout and result.exit_code == 0 and permission_stdout:
+            paths.stdout.write_text(permission_stdout, encoding="utf-8")
+            result = replace(result, empty_stdout=False)
         if result.timed_out:
             classification = "timeout"
         elif result.interrupted:
             classification = "interrupted"
         elif "codex-agy-worker guard violation" in lowered:
             classification = "guard_violation"
+        elif denied_permission is not None:
+            classification = "headless_permission_denied"
         elif "quota" in lowered or "limit reached" in lowered:
             classification = "quota"
         elif result.empty_stdout and result.exit_code == 0:
@@ -237,6 +268,8 @@ def _run_with_optional_fallback(
             "stdout_path": str(paths.stdout),
             "stderr_path": str(paths.stderr),
         }
+        if denied_permission is not None:
+            attempt["required_permission"] = denied_permission
         attempts.append(attempt)
         attempt_number = len(attempts)
         archived_stdout = paths.root / f"stdout.attempt-{attempt_number}.txt"
@@ -394,7 +427,15 @@ def _start(
         if execution_mode == "direct"
         else changed
     )
-    failed = result.exit_code != 0 or result.timed_out or result.empty_stdout
+    failed = (
+        result.exit_code != 0
+        or result.timed_out
+        or result.empty_stdout
+        or (
+            bool(attempts)
+            and attempts[-1].get("classification") == "headless_permission_denied"
+        )
+    )
     if failed:
         status = "failed"
     elif violations:
@@ -604,7 +645,15 @@ def start_isolated(
         raise
     changed = changes_since(worker_baseline, worker)
     violations = scope_violations(changed, normalized_allowed)
-    failed = result.exit_code != 0 or result.timed_out or result.empty_stdout
+    failed = (
+        result.exit_code != 0
+        or result.timed_out
+        or result.empty_stdout
+        or (
+            bool(attempts)
+            and attempts[-1].get("classification") == "headless_permission_denied"
+        )
+    )
     status = "failed" if failed else "unsafe" if violations else "needs_verification"
     manifest.update(
         {

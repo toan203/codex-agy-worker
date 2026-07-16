@@ -136,6 +136,8 @@ Run state is stored outside tracked project files:
 
 Large AGY responses remain file-backed until Codex needs them. Empty stdout, timeouts, scope violations, test failures, and target movement block integration.
 
+If AGY exits without stdout because headless mode auto-denied a tool permission, the runner writes a structured permission request into `stdout.txt` and records `headless_permission_denied` in `attempts[].classification`. That stdout is for Codex/user action, not a successful review result; the run remains failed.
+
 ## Safety boundaries
 
 - The plugin adds `--dangerously-skip-permissions` only through the isolated permission bypass contract: user opt-in, nonempty reason, isolated execution, and Codex supervision.
