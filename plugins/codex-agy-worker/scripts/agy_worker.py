@@ -44,6 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--subagents-user-opt-in", action="store_true")
     start.add_argument("--allow-subagents", action="store_true")
     start.add_argument("--subagents-reason")
+    start.add_argument("--dangerous-permissions-user-opt-in", action="store_true")
+    start.add_argument("--allow-dangerous-permissions", action="store_true")
+    start.add_argument("--dangerous-permissions-reason")
+    start.add_argument("--teamwork-user-opt-in", action="store_true")
+    start.add_argument("--allow-teamwork", action="store_true")
+    start.add_argument("--teamwork-reason")
     inspect = subparsers.add_parser("inspect")
     inspect.add_argument("run_id")
     inspect.add_argument("--repo", default=".")
@@ -126,6 +132,12 @@ def main() -> int:
             subagents_user_opt_in=args.subagents_user_opt_in,
             subagents_allowed=args.allow_subagents,
             subagents_reason=args.subagents_reason,
+            dangerous_permissions_user_opt_in=args.dangerous_permissions_user_opt_in,
+            dangerous_permissions_allowed=args.allow_dangerous_permissions,
+            dangerous_permissions_reason=args.dangerous_permissions_reason,
+            teamwork_user_opt_in=args.teamwork_user_opt_in,
+            teamwork_allowed=args.allow_teamwork,
+            teamwork_reason=args.teamwork_reason,
         )
         if args.execution == "review":
             manifest = start_review(Path(args.repo), args.prompt, config)

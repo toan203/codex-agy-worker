@@ -137,6 +137,98 @@ class IsolatedWorkflowTests(unittest.TestCase):
         self.assertIn("at most 3 subagents", prompt)
         self.assertIn("must not delegate further", prompt)
 
+    def test_opted_in_isolated_run_can_skip_agy_permission_prompts(self):
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="complex",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            worktree_root=Path(self.worker_temp.name),
+            dangerous_permissions_user_opt_in=True,
+            dangerous_permissions_allowed=True,
+            dangerous_permissions_reason="large isolated implementation needs uninterrupted tool use",
+        )
+        manifest_path = start_isolated(
+            self.repo, ["app.py"], "Change the value", config
+        )
+        self.manifests.append(manifest_path)
+        manifest = json.loads(Path(manifest_path).read_text())
+        self.assertTrue(manifest["dangerous_permissions_user_opt_in"])
+        self.assertTrue(manifest["dangerous_permissions_allowed"])
+        self.assertEqual(
+            manifest["dangerous_permissions_reason"],
+            "large isolated implementation needs uninterrupted tool use",
+        )
+        args = json.loads(self.args_file.read_text())
+        self.assertIn("--dangerously-skip-permissions", args)
+        prompt = Path(manifest["prompt_path"]).read_text()
+        self.assertIn("--dangerously-skip-permissions is authorized", prompt)
+        self.assertIn("Git and remote command guardrails still apply", prompt)
+
+    def test_dangerous_permissions_require_opt_in_and_reason(self):
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="complex",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            worktree_root=Path(self.worker_temp.name),
+            dangerous_permissions_allowed=True,
+        )
+        with self.assertRaisesRegex(UnsafeRepositoryState, "dangerously-skip-permissions"):
+            start_isolated(self.repo, ["app.py"], "Change the value", config)
+
+    def test_gemini_complex_run_can_enable_teamwork(self):
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="complex",
+            requested_model="Gemini 3.5 Flash (High)",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            worktree_root=Path(self.worker_temp.name),
+            teamwork_user_opt_in=True,
+            teamwork_allowed=True,
+            teamwork_reason="user requested Gemini teamwork for a partitionable task",
+        )
+        manifest_path = start_isolated(
+            self.repo, ["app.py"], "Change the value", config
+        )
+        self.manifests.append(manifest_path)
+        manifest = json.loads(Path(manifest_path).read_text())
+        self.assertTrue(manifest["teamwork_user_opt_in"])
+        self.assertTrue(manifest["teamwork_allowed"])
+        self.assertEqual(
+            manifest["teamwork_reason"],
+            "user requested Gemini teamwork for a partitionable task",
+        )
+        self.assertEqual(manifest["selected_model"], "Gemini 3.5 Flash (High)")
+        prompt = Path(manifest["prompt_path"]).read_text()
+        self.assertIn("/teamwork", prompt)
+        self.assertIn("at most 3 internal teammates", prompt)
+
+    def test_teamwork_requires_gemini_model(self):
+        old_models = os.environ.get("FAKE_AGY_MODELS")
+        os.environ["FAKE_AGY_MODELS"] = "\n".join(
+            ["Claude Opus 4.6 (Thinking)", "Gemini 3.5 Flash (High)"]
+        )
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="complex",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            worktree_root=Path(self.worker_temp.name),
+            teamwork_user_opt_in=True,
+            teamwork_allowed=True,
+            teamwork_reason="user requested Gemini teamwork for a partitionable task",
+        )
+        try:
+            with self.assertRaisesRegex(UnsafeRepositoryState, "Gemini"):
+                start_isolated(self.repo, ["app.py"], "Change the value", config)
+        finally:
+            if old_models is None:
+                os.environ.pop("FAKE_AGY_MODELS", None)
+            else:
+                os.environ["FAKE_AGY_MODELS"] = old_models
+
     def test_integration_requires_verification(self):
         manifest_path, _ = self.start()
         with self.assertRaises(VerificationRequired):
@@ -254,18 +346,32 @@ class IsolatedWorkflowTests(unittest.TestCase):
     def test_cli_routes_full_isolated_lifecycle(self):
         env = os.environ.copy()
         env["FAKE_AGY_CHANGES"] = json.dumps({"app.py": "VALUE = 2\n"})
+        args_file = Path(self.worker_temp.name) / "cli-args.json"
+        env["FAKE_AGY_ARGS_FILE"] = str(args_file)
         started = subprocess.run(
             [
                 sys.executable, str(RUNNER), "--agy-bin", str(self.fake),
                 "start", "--repo", str(self.repo), "--execution", "isolated",
                 "--allow", "app.py", "--prompt", "Change the value",
+                "--task-class", "complex",
+                "--model", "Gemini 3.5 Flash (High)",
                 "--worktree-root", self.worker_temp.name,
+                "--dangerous-permissions-user-opt-in",
+                "--allow-dangerous-permissions",
+                "--dangerous-permissions-reason", "large isolated run",
+                "--teamwork-user-opt-in",
+                "--allow-teamwork",
+                "--teamwork-reason", "user requested Gemini teamwork",
             ],
             env=env, check=False, capture_output=True, text=True,
         )
         self.assertEqual(started.returncode, 0, started.stderr)
         manifest_path = Path(started.stdout.strip())
         self.manifests.append(manifest_path)
+        manifest = json.loads(manifest_path.read_text())
+        self.assertTrue(manifest["dangerous_permissions_allowed"])
+        self.assertTrue(manifest["teamwork_allowed"])
+        self.assertIn("--dangerously-skip-permissions", json.loads(args_file.read_text()))
         run_id = manifest_path.parent.name
         for command in (
             ["verify", run_id, "--repo", str(self.repo), "--passed", "--command", "python3 -m unittest"],

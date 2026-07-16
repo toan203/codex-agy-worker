@@ -32,6 +32,10 @@ class SkillContractTests(unittest.TestCase):
             "at most three",
             "main AGY",
             "user opt-in",
+            "isolated permission bypass",
+            "nonempty Codex reason",
+            "/teamwork",
+            "Gemini High",
         )
         for phrase in required_phrases:
             self.assertIn(phrase, text)

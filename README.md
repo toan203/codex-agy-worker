@@ -12,6 +12,8 @@ Codex remains in control: it chooses a live High/Thinking model, bounds the task
 - Runtime model discovery through `agy models`; no static model inventory.
 - Ranked multi-attempt fallback with per-attempt artifacts and quota-aware skips.
 - Optional user-opted-in AGY subagents for heavy isolated implementation, capped by contract at three.
+- Optional Gemini `/teamwork` authorization for complex isolated implementation when the user asks for Gemini.
+- Optional isolated permission bypass for complex runs that need uninterrupted AGY tool use.
 - Separate stdout/stderr artifacts and an external process timeout.
 - File-backed JSON manifests for inspection and recovery.
 - Verification-gated, fast-forward-only integration and safe cleanup.
@@ -83,6 +85,8 @@ AGY may have its own skills installed. The delegated prompt tells it to use exec
 
 Each AGY invocation is a single bounded worker by default. After user opt-in, Codex may enable AGY-internal subagents only for heavy isolated implementation that splits into independent, low-overlap work with known verification. The main AGY process manages at most three subagents in the shared worktree; nested delegation is forbidden. Codex selects the main model, but AGY owns internal roles and any per-subagent model/reasoning choice its current CLI supports. Codex verifies the combined diff as one worker output.
 
+For complex isolated work where the user asks Gemini to handle the task, Codex may authorize AGY `/teamwork`. The runner requires user opt-in, a nonempty Codex reason, and a selected Gemini High model. `/teamwork` is still capped by prompt contract at three internal teammates, with no nested delegation and no expanded file scope.
+
 Manual opt-in uses:
 
 ```bash
@@ -92,6 +96,29 @@ python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
   --subagents-user-opt-in --allow-subagents \
   --subagents-reason "three independent implementation areas"
 ```
+
+Gemini `/teamwork` opt-in uses:
+
+```bash
+python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
+  --repo . --execution isolated --task-class complex \
+  --model "Gemini Flash (High)" \
+  --allow src/ --allow tests/ --prompt "Implement the bounded task." \
+  --teamwork-user-opt-in --allow-teamwork \
+  --teamwork-reason "user requested Gemini teamwork for independent areas"
+```
+
+For complex isolated implementation where AGY permission prompts would make the task impractical, Codex may use an isolated permission bypass:
+
+```bash
+python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
+  --repo . --execution isolated --task-class complex \
+  --allow src/ --allow tests/ --prompt "Implement the bounded task." \
+  --dangerous-permissions-user-opt-in --allow-dangerous-permissions \
+  --dangerous-permissions-reason "large isolated implementation needs uninterrupted tool use"
+```
+
+This adds `--dangerously-skip-permissions` to the AGY invocation. The runner still keeps the sanitized environment, Git and remote command guards, allowed-path checks, independent verification, and fast-forward integration gate.
 
 ## Run artifacts
 
@@ -111,7 +138,7 @@ Large AGY responses remain file-backed until Codex needs them. Empty stdout, tim
 
 ## Safety boundaries
 
-- The plugin never adds `--dangerously-skip-permissions`.
+- The plugin adds `--dangerously-skip-permissions` only through the isolated permission bypass contract: user opt-in, nonempty reason, isolated execution, and Codex supervision.
 - AGY receives a guarded `PATH`: local read-only Git inspection is allowed, while Git mutations and `gh`/`glab` commands are blocked. The supervising runner performs verified commit, fast-forward, and cleanup operations outside that guard.
 - Git pager, external-diff, and text-conversion command hooks are blocked for allowlisted inspection commands.
 - AGY's mode and sandbox flags are defense in depth, not an operating-system security boundary.

@@ -116,10 +116,13 @@ def build_agy_command(
     print_timeout_seconds: float,
     add_dirs: Sequence[str] = (),
     sandbox: bool = True,
+    dangerously_skip_permissions: bool = False,
 ) -> list[str]:
     command = [agy_bin, "--model", model, "--mode", mode]
     if sandbox:
         command.append("--sandbox")
+    if dangerously_skip_permissions:
+        command.append("--dangerously-skip-permissions")
     for path in add_dirs:
         command.extend(["--add-dir", path])
     command.extend(

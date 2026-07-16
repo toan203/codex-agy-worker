@@ -55,6 +55,10 @@ Keep one AGY process as one worker by default. AGY-internal subagents require us
 
 When eligible, pass `--subagents-user-opt-in --allow-subagents --subagents-reason "concise reason"`. The runner selects Gemini Flash High unless the user chose another approved live model. The prompt permits the main AGY process to manage at most three internal subagents, forbids nested delegation, and keeps all work in the same isolated worktree and scope. Codex controls the main AGY model; AGY controls internal roles and any per-subagent model or reasoning choices its current capabilities support. Codex still reviews and verifies the combined final diff as one worker output.
 
+When the user explicitly asks for a complex Gemini implementation and the task meets the same isolated, partitionable, low-overlap, bounded, and independently verifiable standard, Codex may authorize AGY `/teamwork`. Pass `--teamwork-user-opt-in --allow-teamwork --teamwork-reason "concise reason"` together with a Gemini High model. The runner rejects `/teamwork` unless the selected model is Gemini High. The prompt permits `/teamwork` with at most three internal teammates, forbids nested delegation, and keeps Codex responsible for reviewing and verifying the combined diff.
+
+Use an isolated permission bypass only for complex isolated implementation when the user opts in and Codex has a nonempty Codex reason that normal AGY permission prompts would make the task impractical. Pass `--dangerous-permissions-user-opt-in --allow-dangerous-permissions --dangerous-permissions-reason "concise reason"`. This adds `--dangerously-skip-permissions` to the AGY invocation, but it does not disable the runner's Git and remote command guards, allowed-path checks, dirty-target checks, verification gate, or fast-forward integration invariants. Never use this bypass for review or direct execution.
+
 ## Start a review
 
 ```bash
@@ -140,7 +144,7 @@ python3 "$runner" cleanup RUN_ID --repo /absolute/repo --force-failed
 
 ## Safety rules
 
-- Never pass `--dangerously-skip-permissions`.
+- Do not pass `--dangerously-skip-permissions` unless the isolated permission bypass contract is satisfied.
 - Keep the runner's read-only Git and remote-CLI command guards enabled for every AGY invocation.
 - Treat any Git guard command-execution hook violation as terminal; do not fallback to another model.
 - Never accept an empty successful stdout response as approval.

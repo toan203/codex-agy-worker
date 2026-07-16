@@ -64,6 +64,12 @@ class WorkerConfig:
     subagents_user_opt_in: bool = False
     subagents_allowed: bool = False
     subagents_reason: str | None = None
+    dangerous_permissions_user_opt_in: bool = False
+    dangerous_permissions_allowed: bool = False
+    dangerous_permissions_reason: str | None = None
+    teamwork_user_opt_in: bool = False
+    teamwork_allowed: bool = False
+    teamwork_reason: str | None = None
 
 
 def _now() -> str:
@@ -80,6 +86,8 @@ def build_worker_prompt(
     execution_mode: str,
     allowed_paths: Sequence[str],
     subagents_allowed: bool = False,
+    dangerous_permissions_allowed: bool = False,
+    teamwork_allowed: bool = False,
 ) -> str:
     lines = [
         "Task:",
@@ -103,6 +111,23 @@ def build_worker_prompt(
     else:
         lines.append(
             "- Do not spawn subagents or delegate further; complete this as one bounded worker."
+        )
+    if teamwork_allowed:
+        lines.extend(
+            [
+                "- The /teamwork command is authorized for this Gemini isolated implementation.",
+                "- Use /teamwork only for independent, low-overlap work items; keep at most 3 internal teammates.",
+                "- Do not allow teamwork participants to delegate further or work outside the shared allowed paths.",
+                "- Report the teamwork roles, work items, and tests run as one combined worker result.",
+            ]
+        )
+    if dangerous_permissions_allowed:
+        lines.extend(
+            [
+                "- --dangerously-skip-permissions is authorized for this isolated AGY run.",
+                "- This only bypasses AGY permission prompts; Git and remote command guardrails still apply.",
+                "- Do not treat this as permission to commit, push, rebase, merge, or edit outside scope.",
+            ]
         )
     if execution_mode == "review":
         lines.extend(
@@ -161,6 +186,7 @@ def _run_with_optional_fallback(
             config.print_timeout_seconds,
             add_dirs=[str(workspace)],
             sandbox=bool(getattr(capabilities, "has_sandbox")),
+            dangerously_skip_permissions=config.dangerous_permissions_allowed,
         )
         return run_agy(
             command,
@@ -267,6 +293,10 @@ def _start(
 ) -> Path:
     if config.subagents_allowed:
         raise UnsafeRepositoryState("AGY subagents are allowed only for isolated execution")
+    if config.dangerous_permissions_allowed:
+        raise UnsafeRepositoryState("--dangerously-skip-permissions is allowed only for isolated execution")
+    if config.teamwork_allowed:
+        raise UnsafeRepositoryState("AGY /teamwork is allowed only for isolated execution")
     baseline = capture_baseline(repo_path)
     normalized_allowed = (
         normalize_allowed_paths(baseline.repo, allowed_paths)
@@ -327,6 +357,12 @@ def _start(
         "subagents_allowed": False,
         "subagents_max": 0,
         "subagents_reason": config.subagents_reason,
+        "dangerous_permissions_user_opt_in": config.dangerous_permissions_user_opt_in,
+        "dangerous_permissions_allowed": False,
+        "dangerous_permissions_reason": config.dangerous_permissions_reason,
+        "teamwork_user_opt_in": config.teamwork_user_opt_in,
+        "teamwork_allowed": False,
+        "teamwork_reason": config.teamwork_reason,
     }
     write_manifest(paths.manifest, manifest)
     agy_mode = "plan" if execution_mode == "review" else "accept-edits"
@@ -429,6 +465,19 @@ def start_isolated(
         raise UnsafeRepositoryState(
             "AGY subagents require user opt-in and a nonempty Codex reason"
         )
+    if config.dangerous_permissions_allowed and (
+        not config.dangerous_permissions_user_opt_in
+        or not (config.dangerous_permissions_reason or "").strip()
+    ):
+        raise UnsafeRepositoryState(
+            "--dangerously-skip-permissions requires user opt-in and a nonempty Codex reason"
+        )
+    if config.teamwork_allowed and (
+        not config.teamwork_user_opt_in or not (config.teamwork_reason or "").strip()
+    ):
+        raise UnsafeRepositoryState(
+            "AGY /teamwork requires user opt-in and a nonempty Codex reason"
+        )
     target = capture_baseline(repo_path)
     if not target.branch:
         raise UnsafeRepositoryState("Isolated implementation requires a named target branch")
@@ -455,6 +504,8 @@ def start_isolated(
     models = discover_models(config.agy_bin)
     selection_class = "normal" if config.subagents_allowed else config.task_class
     model = select_model(models, selection_class, config.requested_model)
+    if config.teamwork_allowed and model_kind(model) not in {"gemini_pro", "gemini_flash"}:
+        raise UnsafeRepositoryState("AGY /teamwork requires a Gemini High model")
     paths = RunPaths.create(target.git_common_dir, _run_id())
     run_id = paths.root.name
     worker_branch = f"codex/agy/worker-{run_id}"
@@ -478,7 +529,12 @@ def start_isolated(
     )
     worker_baseline = capture_baseline(worker)
     delegated_prompt = build_worker_prompt(
-        prompt, "isolated", normalized_allowed, config.subagents_allowed
+        prompt,
+        "isolated",
+        normalized_allowed,
+        config.subagents_allowed,
+        config.dangerous_permissions_allowed,
+        config.teamwork_allowed,
     )
     paths.prompt.write_text(delegated_prompt, encoding="utf-8")
     manifest: dict[str, object] = {
@@ -516,6 +572,12 @@ def start_isolated(
         "subagents_allowed": config.subagents_allowed,
         "subagents_max": 3 if config.subagents_allowed else 0,
         "subagents_reason": config.subagents_reason,
+        "dangerous_permissions_user_opt_in": config.dangerous_permissions_user_opt_in,
+        "dangerous_permissions_allowed": config.dangerous_permissions_allowed,
+        "dangerous_permissions_reason": config.dangerous_permissions_reason,
+        "teamwork_user_opt_in": config.teamwork_user_opt_in,
+        "teamwork_allowed": config.teamwork_allowed,
+        "teamwork_reason": config.teamwork_reason,
     }
     write_manifest(paths.manifest, manifest)
     try:
