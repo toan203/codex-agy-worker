@@ -115,7 +115,7 @@ def build_agy_command(
     prompt: str,
     print_timeout_seconds: float,
     add_dirs: Sequence[str] = (),
-    sandbox: bool = True,
+    sandbox: bool = False,
     dangerously_skip_permissions: bool = False,
 ) -> list[str]:
     command = [agy_bin, "--model", model, "--mode", mode]

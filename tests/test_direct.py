@@ -166,6 +166,51 @@ class DirectWorkflowTests(unittest.TestCase):
             self.assertIn("Required permission: command", text)
             self.assertIn("permissions.allow", text)
 
+    def test_review_uses_trusted_local_agy_permissions_by_default(self):
+        args_file = Path(self.repo.temp.name).parent / "agy-args.json"
+        self.set_changes({})
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="normal",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+        )
+        with patch.dict(os.environ, {
+            "FAKE_AGY_ARGS_FILE": str(args_file),
+        }, clear=False):
+            manifest = self.load(start_review(
+                self.repo.path, "Review this repository", config
+            ))
+        self.assertEqual(manifest["status"], "completed")
+        self.assertTrue(manifest["skip_agy_permissions"])
+        self.assertFalse(manifest["agy_sandbox_enabled"])
+        args = json.loads(args_file.read_text())
+        self.assertIn("--dangerously-skip-permissions", args)
+        self.assertNotIn("--sandbox", args)
+
+    def test_review_can_require_agy_permission_prompts_for_strict_mode(self):
+        args_file = Path(self.repo.temp.name).parent / "agy-args.json"
+        self.set_changes({})
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="normal",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            skip_agy_permissions=False,
+            agy_sandbox_enabled=True,
+        )
+        with patch.dict(os.environ, {
+            "FAKE_AGY_ARGS_FILE": str(args_file),
+        }, clear=False):
+            manifest = self.load(start_review(
+                self.repo.path, "Review this repository", config
+            ))
+        self.assertFalse(manifest["skip_agy_permissions"])
+        self.assertTrue(manifest["agy_sandbox_enabled"])
+        args = json.loads(args_file.read_text())
+        self.assertNotIn("--dangerously-skip-permissions", args)
+        self.assertIn("--sandbox", args)
+
     def test_pro_high_falls_back_to_flash_high_before_any_change(self):
         old_models = os.environ.get("FAKE_AGY_MODELS")
         old_failure = os.environ.get("FAKE_AGY_FAIL_MODEL")

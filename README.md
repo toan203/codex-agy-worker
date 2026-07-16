@@ -11,9 +11,10 @@ Codex remains in control: it chooses a live High/Thinking model, bounds the task
 - Isolated mode with a dedicated worker branch and git worktree.
 - Runtime model discovery through `agy models`; no static model inventory.
 - Ranked multi-attempt fallback with per-attempt artifacts and quota-aware skips.
+- Trusted local AGY execution by default: no Antigravity sandbox prompt loop in headless mode.
 - Optional user-opted-in AGY subagents for heavy isolated implementation, capped by contract at three.
 - Optional Gemini `/teamwork` authorization for complex isolated implementation when the user asks for Gemini.
-- Optional isolated permission bypass for complex runs that need uninterrupted AGY tool use.
+- Optional strict AGY permission/sandbox mode when the user wants Antigravity prompting back.
 - Separate stdout/stderr artifacts and an external process timeout.
 - File-backed JSON manifests for inspection and recovery.
 - Verification-gated, fast-forward-only integration and safe cleanup.
@@ -108,17 +109,16 @@ python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
   --teamwork-reason "user requested Gemini teamwork for independent areas"
 ```
 
-For complex isolated implementation where AGY permission prompts would make the task impractical, Codex may use an isolated permission bypass:
+By default the runner passes `--dangerously-skip-permissions` and does not pass `--sandbox`. This matches the local-trusted setup where Codex and AGY both run on the user's machine, while avoiding headless Antigravity permission prompts that cannot be answered interactively. The runner still keeps the sanitized environment, Git and remote command guards, allowed-path checks, independent verification, mutation detection, and fast-forward integration gate.
+
+Strict AGY prompting is still available when desired:
 
 ```bash
 python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
-  --repo . --execution isolated --task-class complex \
-  --allow src/ --allow tests/ --prompt "Implement the bounded task." \
-  --dangerous-permissions-user-opt-in --allow-dangerous-permissions \
-  --dangerous-permissions-reason "large isolated implementation needs uninterrupted tool use"
+  --repo . --execution review --task-class normal \
+  --prompt "Review the bounded task." \
+  --require-agy-permissions --agy-sandbox
 ```
-
-This adds `--dangerously-skip-permissions` to the AGY invocation. The runner still keeps the sanitized environment, Git and remote command guards, allowed-path checks, independent verification, and fast-forward integration gate.
 
 ## Run artifacts
 
@@ -140,10 +140,10 @@ If AGY exits without stdout because headless mode auto-denied a tool permission,
 
 ## Safety boundaries
 
-- The plugin adds `--dangerously-skip-permissions` only through the isolated permission bypass contract: user opt-in, nonempty reason, isolated execution, and Codex supervision.
+- The plugin uses trusted local AGY permissions by default: it adds `--dangerously-skip-permissions` and omits `--sandbox` unless strict AGY prompting is explicitly requested.
 - AGY receives a guarded `PATH`: local read-only Git inspection is allowed, while Git mutations and `gh`/`glab` commands are blocked. The supervising runner performs verified commit, fast-forward, and cleanup operations outside that guard.
 - Git pager, external-diff, and text-conversion command hooks are blocked for allowlisted inspection commands.
-- AGY's mode and sandbox flags are defense in depth, not an operating-system security boundary.
+- AGY's mode, sandbox, and permission flags are not the security boundary; Codex supervision and runner guards are.
 - Review findings and claimed test results are untrusted until Codex verifies them.
 - The runner never automatically reverts user changes, rebases verified work, resolves conflicts, pushes branches, or deletes failed workers.
 - A failed isolated worker can be deleted only with the explicit `cleanup --force-failed` recovery command.

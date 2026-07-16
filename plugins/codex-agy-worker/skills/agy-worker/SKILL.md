@@ -53,11 +53,11 @@ Treat implementation as an already-approved worker task. Tell AGY to use install
 
 Keep one AGY process as one worker by default. AGY-internal subagents require user opt-in plus a Codex decision that an isolated implementation is heavy, independently partitionable, low-overlap, bounded, and independently verifiable. Never enable them for review or direct execution.
 
-When eligible, pass `--subagents-user-opt-in --allow-subagents --subagents-reason "concise reason"`. The runner selects Gemini Flash High unless the user chose another approved live model. The prompt permits the main AGY process to manage at most three internal subagents, forbids nested delegation, and keeps all work in the same isolated worktree and scope. Codex controls the main AGY model; AGY controls internal roles and any per-subagent model or reasoning choices its current capabilities support. Codex still reviews and verifies the combined final diff as one worker output.
+When eligible, pass `--subagents-user-opt-in --allow-subagents --subagents-reason "concise reason"`. Enabling subagents still requires user opt-in and a nonempty Codex reason. The runner selects Gemini Flash High unless the user chose another approved live model. The prompt permits the main AGY process to manage at most three internal subagents, forbids nested delegation, and keeps all work in the same isolated worktree and scope. Codex controls the main AGY model; AGY controls internal roles and any per-subagent model or reasoning choices its current capabilities support. Codex still reviews and verifies the combined final diff as one worker output.
 
 When the user explicitly asks for a complex Gemini implementation and the task meets the same isolated, partitionable, low-overlap, bounded, and independently verifiable standard, Codex may authorize AGY `/teamwork`. Pass `--teamwork-user-opt-in --allow-teamwork --teamwork-reason "concise reason"` together with a Gemini High model. The runner rejects `/teamwork` unless the selected model is Gemini High. The prompt permits `/teamwork` with at most three internal teammates, forbids nested delegation, and keeps Codex responsible for reviewing and verifying the combined diff.
 
-Use an isolated permission bypass only for complex isolated implementation when the user opts in and Codex has a nonempty Codex reason that normal AGY permission prompts would make the task impractical. Pass `--dangerous-permissions-user-opt-in --allow-dangerous-permissions --dangerous-permissions-reason "concise reason"`. This adds `--dangerously-skip-permissions` to the AGY invocation, but it does not disable the runner's Git and remote command guards, allowed-path checks, dirty-target checks, verification gate, or fast-forward integration invariants. Never use this bypass for review or direct execution.
+The runner uses trusted local AGY execution by default: it passes `--dangerously-skip-permissions` and does not pass `--sandbox`, because Codex and AGY are both local trusted tools and Antigravity cannot prompt for permissions in headless mode. This does not disable the runner's Git and remote command guards, allowed-path checks, dirty-target checks, mutation detection, verification gate, or fast-forward integration invariants. Use `--require-agy-permissions` and optionally `--agy-sandbox` only when the user wants AGY's own permission prompts restored for a strict run.
 
 ## Start a review
 
@@ -71,7 +71,7 @@ python3 "$runner" start \
 
 After completion, inspect the manifest and stdout artifact. Confirm Git state is unchanged. Separate confirmed local facts from AGY suggestions.
 
-If AGY exits without stdout because headless mode auto-denied a tool permission, the runner writes a structured headless permission request into stdout and records `headless_permission_denied` in the attempt classification. Treat that as a failed run that needs a targeted AGY permission rule or a separately approved permission-bypass contract, not as review output.
+If a strict run exits without stdout because headless mode auto-denied a tool permission, the runner writes a structured headless permission request into stdout and records `headless_permission_denied` in the attempt classification. Treat that as a failed strict-permission run that needs a targeted AGY permission rule or a rerun without `--require-agy-permissions`, not as review output.
 
 ## Start a direct implementation
 
@@ -146,7 +146,7 @@ python3 "$runner" cleanup RUN_ID --repo /absolute/repo --force-failed
 
 ## Safety rules
 
-- Do not pass `--dangerously-skip-permissions` unless the isolated permission bypass contract is satisfied.
+- Use trusted local AGY permissions by default; only restore AGY permission prompts with `--require-agy-permissions` when the user explicitly wants strict Antigravity prompting.
 - Keep the runner's read-only Git and remote-CLI command guards enabled for every AGY invocation.
 - Treat any Git guard command-execution hook violation as terminal; do not fallback to another model.
 - Never accept an empty successful stdout response as approval.

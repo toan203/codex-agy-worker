@@ -41,6 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--timeout", type=float, default=600)
     start.add_argument("--print-timeout", type=float, default=540)
     start.add_argument("--worktree-root", type=Path)
+    start.add_argument("--require-agy-permissions", action="store_true")
+    start.add_argument("--agy-sandbox", action="store_true")
     start.add_argument("--subagents-user-opt-in", action="store_true")
     start.add_argument("--allow-subagents", action="store_true")
     start.add_argument("--subagents-reason")
@@ -129,6 +131,8 @@ def main() -> int:
             timeout_seconds=args.timeout,
             print_timeout_seconds=args.print_timeout,
             worktree_root=args.worktree_root,
+            skip_agy_permissions=not args.require_agy_permissions,
+            agy_sandbox_enabled=args.agy_sandbox,
             subagents_user_opt_in=args.subagents_user_opt_in,
             subagents_allowed=args.allow_subagents,
             subagents_reason=args.subagents_reason,

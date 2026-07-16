@@ -61,6 +61,8 @@ class WorkerConfig:
     timeout_seconds: float = 600
     print_timeout_seconds: float = 540
     worktree_root: Path | None = None
+    skip_agy_permissions: bool = True
+    agy_sandbox_enabled: bool = False
     subagents_user_opt_in: bool = False
     subagents_allowed: bool = False
     subagents_reason: str | None = None
@@ -181,6 +183,10 @@ def _headless_permission_denial(stderr_text: str) -> tuple[str | None, str | Non
     return permission, message
 
 
+def _skip_agy_permissions(config: WorkerConfig) -> bool:
+    return config.skip_agy_permissions or config.dangerous_permissions_allowed
+
+
 def _run_with_optional_fallback(
     *,
     paths: RunPaths,
@@ -210,8 +216,9 @@ def _run_with_optional_fallback(
             prompt,
             config.print_timeout_seconds,
             add_dirs=[str(workspace)],
-            sandbox=bool(getattr(capabilities, "has_sandbox")),
-            dangerously_skip_permissions=config.dangerous_permissions_allowed,
+            sandbox=config.agy_sandbox_enabled
+            and bool(getattr(capabilities, "has_sandbox")),
+            dangerously_skip_permissions=_skip_agy_permissions(config),
         )
         return run_agy(
             command,
@@ -326,8 +333,6 @@ def _start(
 ) -> Path:
     if config.subagents_allowed:
         raise UnsafeRepositoryState("AGY subagents are allowed only for isolated execution")
-    if config.dangerous_permissions_allowed:
-        raise UnsafeRepositoryState("--dangerously-skip-permissions is allowed only for isolated execution")
     if config.teamwork_allowed:
         raise UnsafeRepositoryState("AGY /teamwork is allowed only for isolated execution")
     baseline = capture_baseline(repo_path)
@@ -386,6 +391,9 @@ def _start(
         "committed": False,
         "integrated": False,
         "cleaned_up": False,
+        "skip_agy_permissions": _skip_agy_permissions(config),
+        "agy_sandbox_enabled": config.agy_sandbox_enabled
+        and bool(getattr(capabilities, "has_sandbox")),
         "subagents_user_opt_in": config.subagents_user_opt_in,
         "subagents_allowed": False,
         "subagents_max": 0,
@@ -609,6 +617,9 @@ def start_isolated(
         "integrated": False,
         "cleaned_up": False,
         "verification": None,
+        "skip_agy_permissions": _skip_agy_permissions(config),
+        "agy_sandbox_enabled": config.agy_sandbox_enabled
+        and bool(getattr(capabilities, "has_sandbox")),
         "subagents_user_opt_in": config.subagents_user_opt_in,
         "subagents_allowed": config.subagents_allowed,
         "subagents_max": 3 if config.subagents_allowed else 0,
