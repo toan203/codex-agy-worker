@@ -116,6 +116,8 @@ python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
 
 By default the runner passes `--dangerously-skip-permissions` and does not pass `--sandbox`. This matches the local-trusted setup where Codex and AGY both run on the user's machine, while avoiding headless Antigravity permission prompts that cannot be answered interactively. The runner still keeps the sanitized environment, Git and remote command guards, allowed-path checks, independent verification, mutation detection, and fast-forward integration gate.
 
+Manifests record the effective AGY permission state. In the default trusted-local path, `agy_permissions_mode` is `trusted_local`, `skip_agy_permissions` is `true`, and `dangerous_permissions_allowed` is `true` because the runner really did authorize AGY's `--dangerously-skip-permissions` flag. Strict runs record `agy_permissions_mode` as `strict_prompts`.
+
 Strict AGY prompting is still available when desired:
 
 ```bash
@@ -141,11 +143,12 @@ Run state is stored outside tracked project files:
 
 Large AGY responses remain file-backed until Codex needs them. Empty stdout, timeouts, scope violations, test failures, and target movement block integration.
 
-If AGY exits without stdout because headless mode auto-denied a tool permission, the runner writes a structured permission request into `stdout.txt` and records `headless_permission_denied` in `attempts[].classification`. That stdout is for Codex/user action, not a successful review result; the run remains failed.
+If AGY exits without stdout because headless mode auto-denied a tool permission, the runner writes a structured permission request into `stdout.txt` for both zero and nonzero exits, records `headless_permission_denied` in `attempts[].classification`, and does not fall back to another model. That stdout is for Codex/user action, not a successful review result; the run remains failed.
 
 ## Safety boundaries
 
 - The plugin uses trusted local AGY permissions by default: it adds `--dangerously-skip-permissions` and omits `--sandbox` unless strict AGY prompting is explicitly requested.
+- The plugin preserves proxy environment variables so trusted AGY web/MCP evidence gathering can work behind proxy-configured networks.
 - AGY receives a guarded `PATH`: local read-only Git inspection is allowed, while Git mutations and `gh`/`glab` commands are blocked. The supervising runner performs verified commit, fast-forward, and cleanup operations outside that guard.
 - Git pager, external-diff, and text-conversion command hooks are blocked for allowlisted inspection commands.
 - AGY's mode, sandbox, and permission flags are not the security boundary; Codex supervision and runner guards are.

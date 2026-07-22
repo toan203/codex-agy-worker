@@ -128,7 +128,7 @@ def build_worker_prompt(
     if dangerous_permissions_allowed:
         lines.extend(
             [
-                "- --dangerously-skip-permissions is authorized for this isolated AGY run.",
+                "- --dangerously-skip-permissions is authorized for this trusted local AGY run.",
                 "- This only bypasses AGY permission prompts; Git and remote command guardrails still apply.",
                 "- Do not treat this as permission to commit, push, rebase, merge, or edit outside scope.",
             ]
@@ -188,6 +188,10 @@ def _headless_permission_denial(stderr_text: str) -> tuple[str | None, str | Non
 
 def _skip_agy_permissions(config: WorkerConfig) -> bool:
     return config.skip_agy_permissions or config.dangerous_permissions_allowed
+
+
+def _agy_permissions_mode(config: WorkerConfig) -> str:
+    return "trusted_local" if _skip_agy_permissions(config) else "strict_prompts"
 
 
 def _validate_worker_collaboration(config: WorkerConfig) -> None:
@@ -260,7 +264,7 @@ def _run_with_optional_fallback(
         stderr_text = paths.stderr.read_text(encoding="utf-8", errors="replace")
         lowered = stderr_text.lower()
         denied_permission, permission_stdout = _headless_permission_denial(stderr_text)
-        if result.empty_stdout and result.exit_code == 0 and permission_stdout:
+        if result.empty_stdout and permission_stdout:
             paths.stdout.write_text(permission_stdout, encoding="utf-8")
             result = replace(result, empty_stdout=False)
         if result.timed_out:
@@ -308,7 +312,7 @@ def _run_with_optional_fallback(
             and not result.timed_out
             and not result.interrupted
             and not workspace_changed
-            and classification != "guard_violation"
+            and classification not in {"guard_violation", "headless_permission_denied"}
         )
         if not retryable:
             break
@@ -395,7 +399,7 @@ def _start(
         execution_mode,
         normalized_allowed,
         config.subagents_allowed,
-        False,
+        _skip_agy_permissions(config),
         config.teamwork_allowed,
     )
     paths.prompt.write_text(delegated_prompt, encoding="utf-8")
@@ -425,6 +429,7 @@ def _start(
         "integrated": False,
         "cleaned_up": False,
         "skip_agy_permissions": _skip_agy_permissions(config),
+        "agy_permissions_mode": _agy_permissions_mode(config),
         "agy_sandbox_enabled": config.agy_sandbox_enabled
         and bool(getattr(capabilities, "has_sandbox")),
         "subagents_user_opt_in": config.subagents_user_opt_in,
@@ -432,7 +437,7 @@ def _start(
         "subagents_max": 3 if config.subagents_allowed else 0,
         "subagents_reason": config.subagents_reason,
         "dangerous_permissions_user_opt_in": config.dangerous_permissions_user_opt_in,
-        "dangerous_permissions_allowed": False,
+        "dangerous_permissions_allowed": _skip_agy_permissions(config),
         "dangerous_permissions_reason": config.dangerous_permissions_reason,
         "teamwork_user_opt_in": config.teamwork_user_opt_in,
         "teamwork_allowed": config.teamwork_allowed,
@@ -604,7 +609,7 @@ def start_isolated(
         "isolated",
         normalized_allowed,
         config.subagents_allowed,
-        config.dangerous_permissions_allowed,
+        _skip_agy_permissions(config),
         config.teamwork_allowed,
     )
     paths.prompt.write_text(delegated_prompt, encoding="utf-8")
@@ -640,6 +645,7 @@ def start_isolated(
         "cleaned_up": False,
         "verification": None,
         "skip_agy_permissions": _skip_agy_permissions(config),
+        "agy_permissions_mode": _agy_permissions_mode(config),
         "agy_sandbox_enabled": config.agy_sandbox_enabled
         and bool(getattr(capabilities, "has_sandbox")),
         "subagents_user_opt_in": config.subagents_user_opt_in,
@@ -647,7 +653,7 @@ def start_isolated(
         "subagents_max": 3 if config.subagents_allowed else 0,
         "subagents_reason": config.subagents_reason,
         "dangerous_permissions_user_opt_in": config.dangerous_permissions_user_opt_in,
-        "dangerous_permissions_allowed": config.dangerous_permissions_allowed,
+        "dangerous_permissions_allowed": _skip_agy_permissions(config),
         "dangerous_permissions_reason": config.dangerous_permissions_reason,
         "teamwork_user_opt_in": config.teamwork_user_opt_in,
         "teamwork_allowed": config.teamwork_allowed,

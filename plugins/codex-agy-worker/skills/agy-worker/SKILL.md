@@ -61,6 +61,8 @@ When the user explicitly asks for Gemini to review/verify or implement a complex
 
 The runner uses trusted local AGY execution by default: it passes `--dangerously-skip-permissions` and does not pass `--sandbox`, because Codex and AGY are both local trusted tools and Antigravity cannot prompt for permissions in headless mode. This does not disable the runner's Git and remote command guards, allowed-path checks, dirty-target checks, mutation detection, verification gate, or fast-forward integration invariants. Use `--require-agy-permissions` and optionally `--agy-sandbox` only when the user wants AGY's own permission prompts restored for a strict run.
 
+Inspect effective AGY permission state in the manifest. Default trusted-local runs record `agy_permissions_mode: trusted_local`, `skip_agy_permissions: true`, and `dangerous_permissions_allowed: true` because AGY's `--dangerously-skip-permissions` flag is active. Strict runs record `agy_permissions_mode: strict_prompts`.
+
 ## Start a review
 
 ```bash
@@ -85,7 +87,7 @@ python3 "$runner" start \
   --subagents-reason "independent evidence checks"
 ```
 
-If a strict run exits without stdout because headless mode auto-denied a tool permission, the runner writes a structured headless permission request into stdout and records `headless_permission_denied` in the attempt classification. Treat that as a failed strict-permission run that needs a targeted AGY permission rule or a rerun without `--require-agy-permissions`, not as review output.
+If a strict run exits without stdout because headless mode auto-denied a tool permission, the runner writes a structured headless permission request into stdout for both zero and nonzero exits, records `headless_permission_denied` in the attempt classification, and does not fall back to another model. Treat that as a failed strict-permission run that needs a targeted AGY permission rule or a rerun without `--require-agy-permissions`, not as review output.
 
 ## Start a direct implementation
 
@@ -162,6 +164,7 @@ python3 "$runner" cleanup RUN_ID --repo /absolute/repo --force-failed
 
 - Use trusted local AGY permissions by default; only restore AGY permission prompts with `--require-agy-permissions` when the user explicitly wants strict Antigravity prompting.
 - Read repository source code, installed skills, MCP tools, Internet/web documentation, and external source code references when needed for evidence.
+- Preserve proxy environment variables so trusted AGY web/MCP evidence gathering works behind proxy-configured networks.
 - Keep the runner's read-only Git and remote-CLI command guards enabled for every AGY invocation.
 - Treat any Git guard command-execution hook violation as terminal; do not fallback to another model.
 - Never accept an empty successful stdout response as approval.

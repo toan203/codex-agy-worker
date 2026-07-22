@@ -166,6 +166,45 @@ class DirectWorkflowTests(unittest.TestCase):
             self.assertIn("Required permission: command", text)
             self.assertIn("permissions.allow", text)
 
+    def test_review_surfaces_nonzero_headless_permission_denial_without_fallback(self):
+        models = ["Gemini Pro (High)", "Gemini Flash (High)"]
+        stderr = (
+            'jetski: no output produced - a tool required the "command" '
+            "permission that headless mode cannot prompt for, so it was auto-denied."
+        )
+        self.set_changes({})
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="normal",
+            requested_model=models[0],
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            skip_agy_permissions=False,
+        )
+        with patch.dict(os.environ, {
+            "FAKE_AGY_MODELS": "\n".join(models),
+            "FAKE_AGY_FAILURES": json.dumps({
+                models[0]: {"exit_code": 7, "stderr": stderr}
+            }),
+        }, clear=False):
+            manifest = self.load(start_review(
+                self.repo.path, "Review this repository", config
+            ))
+        self.assertEqual(manifest["status"], "failed")
+        self.assertFalse(manifest["empty_stdout"])
+        self.assertEqual(manifest["selected_model"], models[0])
+        self.assertIsNone(manifest["fallback"])
+        self.assertEqual(len(manifest["attempts"]), 1)
+        self.assertEqual(
+            manifest["attempts"][0]["classification"],
+            "headless_permission_denied",
+        )
+        stdout = Path(manifest["stdout_path"]).read_text()
+        archived_stdout = Path(manifest["attempts"][0]["stdout_path"]).read_text()
+        for text in (stdout, archived_stdout):
+            self.assertIn("AGY headless permission required", text)
+            self.assertIn("Required permission: command", text)
+
     def test_review_uses_trusted_local_agy_permissions_by_default(self):
         args_file = Path(self.repo.temp.name).parent / "agy-args.json"
         self.set_changes({})
@@ -183,10 +222,14 @@ class DirectWorkflowTests(unittest.TestCase):
             ))
         self.assertEqual(manifest["status"], "completed")
         self.assertTrue(manifest["skip_agy_permissions"])
+        self.assertTrue(manifest["dangerous_permissions_allowed"])
+        self.assertEqual(manifest["agy_permissions_mode"], "trusted_local")
         self.assertFalse(manifest["agy_sandbox_enabled"])
         args = json.loads(args_file.read_text())
         self.assertIn("--dangerously-skip-permissions", args)
         self.assertNotIn("--sandbox", args)
+        prompt = Path(manifest["prompt_path"]).read_text()
+        self.assertIn("--dangerously-skip-permissions is authorized", prompt)
 
     def test_review_prompt_allows_repo_internet_mcp_and_external_sources(self):
         self.set_changes({})
@@ -244,6 +287,8 @@ class DirectWorkflowTests(unittest.TestCase):
                 self.repo.path, "Review this repository", config
             ))
         self.assertFalse(manifest["skip_agy_permissions"])
+        self.assertFalse(manifest["dangerous_permissions_allowed"])
+        self.assertEqual(manifest["agy_permissions_mode"], "strict_prompts")
         self.assertTrue(manifest["agy_sandbox_enabled"])
         args = json.loads(args_file.read_text())
         self.assertNotIn("--dangerously-skip-permissions", args)

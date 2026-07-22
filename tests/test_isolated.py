@@ -155,6 +155,7 @@ class IsolatedWorkflowTests(unittest.TestCase):
         manifest = json.loads(Path(manifest_path).read_text())
         self.assertTrue(manifest["dangerous_permissions_user_opt_in"])
         self.assertTrue(manifest["dangerous_permissions_allowed"])
+        self.assertEqual(manifest["agy_permissions_mode"], "trusted_local")
         self.assertEqual(
             manifest["dangerous_permissions_reason"],
             "large isolated implementation needs uninterrupted tool use",

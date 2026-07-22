@@ -11,7 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "plugins" / "codex-agy-worker" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from agy_worker_lib.process import create_command_guards, run_agy  # noqa: E402
+from agy_worker_lib.process import (  # noqa: E402
+    create_command_guards,
+    run_agy,
+    sanitized_environment,
+)
 from agy_worker_lib.state import RunPaths  # noqa: E402
 
 
@@ -39,6 +43,21 @@ class ProcessTests(unittest.TestCase):
         result = run_agy(self.command("empty-success"), self.paths, 5)
         self.assertEqual(result.exit_code, 0)
         self.assertTrue(result.empty_stdout)
+
+    def test_sanitized_environment_preserves_proxy_configuration(self):
+        old_values = {key: os.environ.get(key) for key in ("HTTPS_PROXY", "NO_PROXY")}
+        os.environ["HTTPS_PROXY"] = "http://proxy.example:8080"
+        os.environ["NO_PROXY"] = "localhost,127.0.0.1"
+        try:
+            env = sanitized_environment()
+        finally:
+            for key, value in old_values.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+        self.assertEqual(env["HTTPS_PROXY"], "http://proxy.example:8080")
+        self.assertEqual(env["NO_PROXY"], "localhost,127.0.0.1")
 
     def test_preserves_multiline_and_dash_prefixed_prompt_argument(self):
         prompt = "-review this\nwith exact formatting"

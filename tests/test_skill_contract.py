@@ -44,6 +44,11 @@ class SkillContractTests(unittest.TestCase):
             "Internet",
             "MCP tools",
             "external source code",
+            "agy_permissions_mode",
+            "trusted_local",
+            "strict_prompts",
+            "does not fall back",
+            "proxy environment variables",
         )
         for phrase in required_phrases:
             self.assertIn(phrase, text)
