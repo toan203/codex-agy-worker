@@ -188,6 +188,44 @@ class DirectWorkflowTests(unittest.TestCase):
         self.assertIn("--dangerously-skip-permissions", args)
         self.assertNotIn("--sandbox", args)
 
+    def test_review_prompt_allows_repo_internet_mcp_and_external_sources(self):
+        self.set_changes({})
+        manifest = self.load(start_review(
+            self.repo.path, "Verify this change with evidence", self.config
+        ))
+        prompt = Path(manifest["prompt_path"]).read_text()
+        self.assertIn("Read repository source code", prompt)
+        self.assertIn("external source code", prompt)
+        self.assertIn("Internet", prompt)
+        self.assertIn("MCP tools", prompt)
+        self.assertIn("Report which evidence sources you used", prompt)
+
+    def test_review_can_enable_internal_subagents_and_teamwork(self):
+        self.set_changes({})
+        config = WorkerConfig(
+            agy_bin=str(self.fake),
+            task_class="normal",
+            requested_model="Gemini 3.5 Flash (High)",
+            timeout_seconds=5,
+            print_timeout_seconds=4,
+            subagents_user_opt_in=True,
+            subagents_allowed=True,
+            subagents_reason="independent verification surfaces",
+            teamwork_user_opt_in=True,
+            teamwork_allowed=True,
+            teamwork_reason="user requested Gemini teamwork for review",
+        )
+        manifest = self.load(start_review(
+            self.repo.path, "Review this repository", config
+        ))
+        self.assertTrue(manifest["subagents_allowed"])
+        self.assertEqual(manifest["subagents_max"], 3)
+        self.assertTrue(manifest["teamwork_allowed"])
+        prompt = Path(manifest["prompt_path"]).read_text()
+        self.assertIn("at most 3 subagents", prompt)
+        self.assertIn("/teamwork", prompt)
+        self.assertIn("Review only. Do not modify files", prompt)
+
     def test_review_can_require_agy_permission_prompts_for_strict_mode(self):
         args_file = Path(self.repo.temp.name).parent / "agy-args.json"
         self.set_changes({})

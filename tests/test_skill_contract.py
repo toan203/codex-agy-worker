@@ -40,6 +40,10 @@ class SkillContractTests(unittest.TestCase):
             "/teamwork",
             "Gemini High",
             "headless permission",
+            "Read repository source code",
+            "Internet",
+            "MCP tools",
+            "external source code",
         )
         for phrase in required_phrases:
             self.assertIn(phrase, text)

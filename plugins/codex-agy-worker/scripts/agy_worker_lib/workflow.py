@@ -100,6 +100,8 @@ def build_worker_prompt(
         "- Do not push or perform any other remote write.",
         "- Do not commit, merge, or create pull requests.",
         "- Do not use git, gh, or glab to mutate repository or remote state.",
+        "- Read repository source code and project-local instructions directly when needed for evidence.",
+        "- You may use installed skills, MCP tools, Internet/web documentation, and external source code references when they materially improve verification.",
     ]
     if subagents_allowed:
         lines.extend(
@@ -117,7 +119,7 @@ def build_worker_prompt(
     if teamwork_allowed:
         lines.extend(
             [
-                "- The /teamwork command is authorized for this Gemini isolated implementation.",
+                "- The /teamwork command is authorized for this Gemini worker run.",
                 "- Use /teamwork only for independent, low-overlap work items; keep at most 3 internal teammates.",
                 "- Do not allow teamwork participants to delegate further or work outside the shared allowed paths.",
                 "- Report the teamwork roles, work items, and tests run as one combined worker result.",
@@ -136,6 +138,7 @@ def build_worker_prompt(
             [
                 "- Review only. Do not modify files or run write commands.",
                 "- Return concrete findings with paths and evidence.",
+                "- Report which evidence sources you used and separate repository evidence from external references.",
                 "- Use installed skills selectively for review quality; do not run brainstorming or create process documentation.",
             ]
         )
@@ -185,6 +188,21 @@ def _headless_permission_denial(stderr_text: str) -> tuple[str | None, str | Non
 
 def _skip_agy_permissions(config: WorkerConfig) -> bool:
     return config.skip_agy_permissions or config.dangerous_permissions_allowed
+
+
+def _validate_worker_collaboration(config: WorkerConfig) -> None:
+    if config.subagents_allowed and (
+        not config.subagents_user_opt_in or not (config.subagents_reason or "").strip()
+    ):
+        raise UnsafeRepositoryState(
+            "AGY subagents require user opt-in and a nonempty Codex reason"
+        )
+    if config.teamwork_allowed and (
+        not config.teamwork_user_opt_in or not (config.teamwork_reason or "").strip()
+    ):
+        raise UnsafeRepositoryState(
+            "AGY /teamwork requires user opt-in and a nonempty Codex reason"
+        )
 
 
 def _run_with_optional_fallback(
@@ -331,10 +349,15 @@ def _start(
     execution_mode: str,
     allowed_paths: Sequence[str] = (),
 ) -> Path:
-    if config.subagents_allowed:
-        raise UnsafeRepositoryState("AGY subagents are allowed only for isolated execution")
-    if config.teamwork_allowed:
-        raise UnsafeRepositoryState("AGY /teamwork is allowed only for isolated execution")
+    if execution_mode == "direct" and config.subagents_allowed:
+        raise UnsafeRepositoryState(
+            "AGY subagents are allowed only for review or isolated execution"
+        )
+    if execution_mode == "direct" and config.teamwork_allowed:
+        raise UnsafeRepositoryState(
+            "AGY /teamwork is allowed only for review or isolated execution"
+        )
+    _validate_worker_collaboration(config)
     baseline = capture_baseline(repo_path)
     normalized_allowed = (
         normalize_allowed_paths(baseline.repo, allowed_paths)
@@ -362,9 +385,19 @@ def _start(
     ):
         raise RuntimeError("Installed AGY lacks required non-interactive capabilities")
     models = discover_models(config.agy_bin)
-    model = select_model(models, config.task_class, config.requested_model)
+    selection_class = "normal" if config.subagents_allowed else config.task_class
+    model = select_model(models, selection_class, config.requested_model)
+    if config.teamwork_allowed and model_kind(model) not in {"gemini_pro", "gemini_flash"}:
+        raise UnsafeRepositoryState("AGY /teamwork requires a Gemini High model")
     paths = RunPaths.create(baseline.git_common_dir, _run_id())
-    delegated_prompt = build_worker_prompt(prompt, execution_mode, normalized_allowed)
+    delegated_prompt = build_worker_prompt(
+        prompt,
+        execution_mode,
+        normalized_allowed,
+        config.subagents_allowed,
+        False,
+        config.teamwork_allowed,
+    )
     paths.prompt.write_text(delegated_prompt, encoding="utf-8")
     manifest: dict[str, object] = {
         "schema_version": 2,
@@ -395,14 +428,14 @@ def _start(
         "agy_sandbox_enabled": config.agy_sandbox_enabled
         and bool(getattr(capabilities, "has_sandbox")),
         "subagents_user_opt_in": config.subagents_user_opt_in,
-        "subagents_allowed": False,
-        "subagents_max": 0,
+        "subagents_allowed": config.subagents_allowed,
+        "subagents_max": 3 if config.subagents_allowed else 0,
         "subagents_reason": config.subagents_reason,
         "dangerous_permissions_user_opt_in": config.dangerous_permissions_user_opt_in,
         "dangerous_permissions_allowed": False,
         "dangerous_permissions_reason": config.dangerous_permissions_reason,
         "teamwork_user_opt_in": config.teamwork_user_opt_in,
-        "teamwork_allowed": False,
+        "teamwork_allowed": config.teamwork_allowed,
         "teamwork_reason": config.teamwork_reason,
     }
     write_manifest(paths.manifest, manifest)
@@ -508,24 +541,13 @@ def start_isolated(
     prompt: str,
     config: WorkerConfig,
 ) -> Path:
-    if config.subagents_allowed and (
-        not config.subagents_user_opt_in or not (config.subagents_reason or "").strip()
-    ):
-        raise UnsafeRepositoryState(
-            "AGY subagents require user opt-in and a nonempty Codex reason"
-        )
+    _validate_worker_collaboration(config)
     if config.dangerous_permissions_allowed and (
         not config.dangerous_permissions_user_opt_in
         or not (config.dangerous_permissions_reason or "").strip()
     ):
         raise UnsafeRepositoryState(
             "--dangerously-skip-permissions requires user opt-in and a nonempty Codex reason"
-        )
-    if config.teamwork_allowed and (
-        not config.teamwork_user_opt_in or not (config.teamwork_reason or "").strip()
-    ):
-        raise UnsafeRepositoryState(
-            "AGY /teamwork requires user opt-in and a nonempty Codex reason"
         )
     target = capture_baseline(repo_path)
     if not target.branch:

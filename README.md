@@ -12,8 +12,9 @@ Codex remains in control: it chooses a live High/Thinking model, bounds the task
 - Runtime model discovery through `agy models`; no static model inventory.
 - Ranked multi-attempt fallback with per-attempt artifacts and quota-aware skips.
 - Trusted local AGY execution by default: no Antigravity sandbox prompt loop in headless mode.
-- Optional user-opted-in AGY subagents for heavy isolated implementation, capped by contract at three.
-- Optional Gemini `/teamwork` authorization for complex isolated implementation when the user asks for Gemini.
+- Review prompts allow repository source, installed skills, MCP tools, Internet/web documentation, and external source code references when useful for evidence.
+- Optional user-opted-in AGY subagents for evidence-heavy review or heavy isolated implementation, capped by contract at three.
+- Optional Gemini `/teamwork` authorization for complex review or isolated implementation when the user asks for Gemini.
 - Optional strict AGY permission/sandbox mode when the user wants Antigravity prompting back.
 - Separate stdout/stderr artifacts and an external process timeout.
 - File-backed JSON manifests for inspection and recovery.
@@ -84,9 +85,11 @@ Safe nonzero failures before workspace mutation use a live ranked chain: Opus/So
 
 AGY may have its own skills installed. The delegated prompt tells it to use execution-focused skills such as TDD, systematic debugging, and verification, while skipping a new brainstorming/PRD/spec/plan cycle for an already-approved worker task. Process documents are created only when the delegated task explicitly asks for them.
 
-Each AGY invocation is a single bounded worker by default. After user opt-in, Codex may enable AGY-internal subagents only for heavy isolated implementation that splits into independent, low-overlap work with known verification. The main AGY process manages at most three subagents in the shared worktree; nested delegation is forbidden. Codex selects the main model, but AGY owns internal roles and any per-subagent model/reasoning choice its current CLI supports. Codex verifies the combined diff as one worker output.
+The delegated prompt explicitly says: Read repository source code and project-local instructions directly when needed for evidence. Review and verification may use installed skills, MCP tools, Internet/web documentation, and external source code references when materially useful. AGY must report which evidence sources it used and distinguish repository evidence from external references.
 
-For complex isolated work where the user asks Gemini to handle the task, Codex may authorize AGY `/teamwork`. The runner requires user opt-in, a nonempty Codex reason, and a selected Gemini High model. `/teamwork` is still capped by prompt contract at three internal teammates, with no nested delegation and no expanded file scope.
+Each AGY invocation is a single bounded worker by default. After user opt-in, Codex may enable AGY-internal subagents for evidence-heavy review or heavy isolated implementation that splits into independent, low-overlap work with known verification. The main AGY process manages at most three subagents in the same repository or shared worktree; nested delegation is forbidden. Codex selects the main model, but AGY owns internal roles and any per-subagent model/reasoning choice its current CLI supports. Codex verifies the combined output or diff as one worker result.
+
+For complex review or isolated work where the user asks Gemini to handle the task, Codex may authorize AGY `/teamwork`. The runner requires user opt-in, a nonempty Codex reason, and a selected Gemini High model. `/teamwork` is still capped by prompt contract at three internal teammates, with no nested delegation and no expanded file scope.
 
 Manual opt-in uses:
 
@@ -97,6 +100,8 @@ python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
   --subagents-user-opt-in --allow-subagents \
   --subagents-reason "three independent implementation areas"
 ```
+
+Evidence-heavy review opt-in uses the same subagent flags with `--execution review`; no files may be modified, and review mode fails if AGY changes the repository.
 
 Gemini `/teamwork` opt-in uses:
 
