@@ -31,7 +31,7 @@ Use direct mode only when allowed paths are explicit, verification is quick, and
 
 ## Discover and select a model
 
-Run `agy models` through `doctor` or the runner for every new run. Do not rely on versioned model names remembered from earlier tasks. Automatic selection uses only these live categories:
+Run `agy models` through `doctor` or the runner for every new run. Do not rely on versioned model names remembered from earlier tasks. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.6-flash-high`. Automatic selection uses only these live categories:
 
 Only High or Thinking models are eligible.
 

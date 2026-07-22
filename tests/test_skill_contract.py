@@ -16,6 +16,7 @@ class SkillContractTests(unittest.TestCase):
         required_phrases = (
             "agy models",
             "High or Thinking",
+            "case-insensitively",
             "pre-existing changes",
             "review the complete diff",
             "independent verification",

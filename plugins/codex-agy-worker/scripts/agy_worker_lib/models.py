@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from dataclasses import dataclass
 from typing import Sequence
@@ -18,19 +19,27 @@ class ModelSelectionError(RuntimeError):
 
 
 def is_approved_model(model: str) -> bool:
-    return "(High)" in model or "(Thinking)" in model
+    return _has_label(model, "high") or _has_label(model, "thinking")
 
 
 def model_kind(model: str) -> str | None:
-    if "Opus" in model and "(Thinking)" in model:
+    lowered = model.lower()
+    if "opus" in lowered and _has_label(model, "thinking"):
         return "opus"
-    if "Sonnet" in model and "(Thinking)" in model:
+    if "sonnet" in lowered and _has_label(model, "thinking"):
         return "sonnet"
-    if "Gemini" in model and "Pro" in model and "(High)" in model:
+    if "gemini" in lowered and "pro" in lowered and _has_label(model, "high"):
         return "gemini_pro"
-    if "Gemini" in model and "Flash" in model and "(High)" in model:
+    if "gemini" in lowered and "flash" in lowered and _has_label(model, "high"):
         return "gemini_flash"
     return None
+
+
+def _has_label(model: str, label: str) -> bool:
+    return (
+        re.search(rf"(?:\(|\b){re.escape(label)}(?:\)|\b)", model, re.IGNORECASE)
+        is not None
+    )
 
 
 def fallback_candidates(models: Sequence[str], selected: str) -> list[str]:
@@ -107,7 +116,7 @@ def select_model(
 
     eligible = [m for m in available if is_approved_model(m)]
     if task_class in {"small", "normal"}:
-        preferred = [m for m in eligible if "Flash" in m and "(High)" in m]
+        preferred = [m for m in eligible if model_kind(m) == "gemini_flash"]
     elif task_class == "complex":
         opus = [m for m in eligible if model_kind(m) == "opus"]
         pro = [m for m in eligible if model_kind(m) == "gemini_pro"]

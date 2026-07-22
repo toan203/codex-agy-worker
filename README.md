@@ -78,7 +78,7 @@ python3 plugins/codex-agy-worker/scripts/agy_worker.py --help
 
 ## Model policy
 
-The runner calls `agy models` for each run. Small and normal tasks use Gemini Flash High; complex tasks prefer Opus Thinking. Sonnet is explicit-only. Medium and Low are never used, including explicit requests.
+The runner calls `agy models` for each run. Small and normal tasks use Gemini Flash High; complex tasks prefer Opus Thinking. Sonnet is explicit-only. Medium and Low are never used, including explicit requests. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.6-flash-high`, so new AGY model versions do not require a runner update.
 
 Safe nonzero failures before workspace mutation use a live ranked chain: Opus/Sonnet to Gemini Pro High to Gemini Flash High, or Gemini Pro High to Gemini Flash High. Opus quota exhaustion skips the shared Sonnet pool, while Gemini Pro quota exhaustion still permits Flash. Timeout, interruption, guard violation, or mutation stops fallback. Schema-v2 manifests record `requested_model`, the final `selected_model`, every item in `attempts`, and `skipped_models` with file-backed stdout/stderr paths.
 

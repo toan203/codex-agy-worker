@@ -12,6 +12,7 @@ sys.path.insert(0, str(SCRIPTS))
 from agy_worker_lib.models import (  # noqa: E402
     ModelSelectionError,
     discover_models,
+    fallback_candidates,
     probe_capabilities,
     select_model,
 )
@@ -47,8 +48,21 @@ class ModelTests(unittest.TestCase):
     def test_normal_task_prefers_flash_high(self):
         self.assertEqual(select_model(MODELS, "normal", None), MODELS[0])
 
+    def test_normal_task_accepts_lowercase_high_suffix_on_new_gemini_flash(self):
+        for model in ("Gemini 3.6 Flash (high)", "gemini-3.6-flash-high"):
+            with self.subTest(model=model):
+                self.assertEqual(select_model([model], "normal", None), model)
+
     def test_complex_task_prefers_opus_thinking(self):
         self.assertEqual(select_model(MODELS, "complex", None), MODELS[3])
+
+    def test_complex_task_accepts_lowercase_high_suffix_on_new_gemini_pro(self):
+        models = ["gemini-3.6-pro-high", "gemini-3.6-flash-high"]
+        self.assertEqual(select_model(models, "complex", None), models[0])
+
+    def test_lowercase_high_suffix_keeps_gemini_fallback_chain(self):
+        models = ["Gemini 3.6 Pro (high)", "Gemini 3.6 Flash (high)"]
+        self.assertEqual(fallback_candidates(models, models[0]), [models[1]])
 
     def test_normal_task_does_not_fall_through_to_sonnet_or_pro(self):
         with self.assertRaisesRegex(ModelSelectionError, "No approved"):
@@ -65,6 +79,10 @@ class ModelTests(unittest.TestCase):
     def test_requested_current_model_wins(self):
         self.assertEqual(select_model(MODELS, "normal", MODELS[1]), MODELS[1])
 
+    def test_requested_lowercase_high_model_wins(self):
+        model = "gemini-3.1-pro-high"
+        self.assertEqual(select_model([model], "normal", model), model)
+
     def test_sonnet_is_available_only_when_requested(self):
         self.assertNotEqual(select_model(MODELS, "normal", None), MODELS[2])
         self.assertEqual(select_model(MODELS, "normal", MODELS[2]), MODELS[2])
@@ -73,6 +91,8 @@ class ModelTests(unittest.TestCase):
         for model in (
             "Gemini 3.5 Flash (Medium)",
             "Gemini 3.5 Flash (Low)",
+            "Gemini 3.6 Flash (medium)",
+            "Gemini 3.6 Flash (low)",
         ):
             with self.subTest(model=model):
                 with self.assertRaisesRegex(ModelSelectionError, "Thinking or High"):
