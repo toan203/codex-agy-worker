@@ -19,14 +19,16 @@ class ModelSelectionError(RuntimeError):
 
 
 def is_approved_model(model: str) -> bool:
-    return _has_label(model, "high") or _has_label(model, "thinking")
+    return model_kind(model) is not None
 
 
 def model_kind(model: str) -> str | None:
     lowered = model.lower()
-    if "opus" in lowered and _has_label(model, "thinking"):
+    if "opus" in lowered and (_has_label(model, "thinking") or lowered.startswith("claude-opus-")):
         return "opus"
-    if "sonnet" in lowered and _has_label(model, "thinking"):
+    if "sonnet" in lowered and (
+        _has_label(model, "thinking") or lowered.startswith("claude-sonnet-")
+    ):
         return "sonnet"
     if "gemini" in lowered and "pro" in lowered and _has_label(model, "high"):
         return "gemini_pro"
@@ -40,6 +42,22 @@ def _has_label(model: str, label: str) -> bool:
         re.search(rf"(?:\(|\b){re.escape(label)}(?:\)|\b)", model, re.IGNORECASE)
         is not None
     )
+
+
+_MODEL_ID_RE = re.compile(r"^(?:gemini|claude|gpt)[-_]", re.IGNORECASE)
+
+
+def _parse_model_line(line: str) -> str | None:
+    stripped = line.strip()
+    if not stripped:
+        return None
+    lowered = stripped.lower()
+    if lowered.startswith(("fetching ", "available models", "model id", "model\t")):
+        return None
+    first = stripped.split(maxsplit=1)[0]
+    if _MODEL_ID_RE.match(first):
+        return first
+    return stripped
 
 
 def fallback_candidates(models: Sequence[str], selected: str) -> list[str]:
@@ -67,6 +85,7 @@ class CapabilitySet:
     has_model: bool
     has_mode: bool
     has_sandbox: bool
+    has_effort: bool
 
 
 def _capture(command: Sequence[str], include_stderr: bool = False) -> str:
@@ -87,7 +106,12 @@ def _capture(command: Sequence[str], include_stderr: bool = False) -> str:
 
 
 def discover_models(agy_bin: str) -> list[str]:
-    return [line.strip() for line in _capture([agy_bin, "models"]).splitlines() if line.strip()]
+    models: list[str] = []
+    for line in _capture([agy_bin, "models"]).splitlines():
+        parsed = _parse_model_line(line)
+        if parsed is not None:
+            models.append(parsed)
+    return models
 
 
 def probe_capabilities(agy_bin: str) -> CapabilitySet:
@@ -100,6 +124,7 @@ def probe_capabilities(agy_bin: str) -> CapabilitySet:
         has_model="--model" in help_text,
         has_mode="--mode" in help_text,
         has_sandbox="--sandbox" in help_text,
+        has_effort="--effort" in help_text,
     )
 
 

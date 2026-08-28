@@ -117,10 +117,14 @@ def build_agy_command(
     prompt: str,
     print_timeout_seconds: float,
     add_dirs: Sequence[str] = (),
+    effort: str | None = None,
     sandbox: bool = False,
     dangerously_skip_permissions: bool = False,
 ) -> list[str]:
-    command = [agy_bin, "--model", model, "--mode", mode]
+    command = [agy_bin, "--model", model]
+    if effort is not None:
+        command.extend(["--effort", effort])
+    command.extend(["--mode", mode])
     if sandbox:
         command.append("--sandbox")
     if dangerously_skip_permissions:

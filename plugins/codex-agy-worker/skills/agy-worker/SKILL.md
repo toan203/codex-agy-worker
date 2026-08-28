@@ -31,7 +31,7 @@ Use direct mode only when allowed paths are explicit, verification is quick, and
 
 ## Discover and select a model
 
-Run `agy models` through `doctor` or the runner for every new run. Do not rely on versioned model names remembered from earlier tasks. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.6-flash-high`. Automatic selection uses only these live categories:
+Run `agy models` through `doctor` or the runner for every new run. Do not rely on versioned model names remembered from earlier tasks. The runner accepts older display-name output and newer AGY table output; for table output it passes the first-column canonical model ID back to `--model`. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.7-flash-high`. Automatic selection uses only these live categories:
 
 Only High or Thinking models are eligible.
 
@@ -40,6 +40,8 @@ Only High or Thinking models are eligible.
 - `complex`: Opus Thinking, then Gemini Pro High or Gemini Flash High if Opus is not live.
 
 Sonnet is explicit-only: use it only when the user selects its exact currently available Thinking name. Reject Medium and Low even when requested.
+
+When `doctor` reports AGY `effort` support, the runner passes `--effort high` by default. You may pass `--effort medium` or `--effort high` for manual runs when the task calls for it. Do not pass or request `low`.
 
 After a nonzero model failure before any workspace change, let the runner follow its live ranked chain: Opus or Sonnet to Gemini Pro High to Gemini Flash High; Gemini Pro High to Gemini Flash High. Never retry after a timeout, interruption, guard violation, or workspace mutation. Opus and Sonnet share a quota pool, so an Opus quota failure also skips Sonnet; a Gemini Pro quota failure may still try Flash. Inspect `attempts` and `skipped_models` in the manifest rather than trusting a fallback summary.
 

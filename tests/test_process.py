@@ -12,6 +12,7 @@ SCRIPTS = ROOT / "plugins" / "codex-agy-worker" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from agy_worker_lib.process import (  # noqa: E402
+    build_agy_command,
     create_command_guards,
     run_agy,
     sanitized_environment,
@@ -63,6 +64,20 @@ class ProcessTests(unittest.TestCase):
         prompt = "-review this\nwith exact formatting"
         run_agy(self.command("echo-args", "--print", prompt), self.paths, 5)
         self.assertEqual(self.paths.stdout.read_text(), f"--print\n{prompt}\n")
+
+    def test_builds_command_with_optional_reasoning_effort(self):
+        command = build_agy_command(
+            "agy",
+            "gemini-3.7-flash-high",
+            "plan",
+            "review",
+            60,
+            effort="high",
+        )
+        self.assertEqual(
+            command[:6],
+            ["agy", "--model", "gemini-3.7-flash-high", "--effort", "high", "--mode"],
+        )
 
     def test_timeout_kills_process_group_and_preserves_partial_output(self):
         result = run_agy(self.command("spawn-and-hang"), self.paths, 0.2)

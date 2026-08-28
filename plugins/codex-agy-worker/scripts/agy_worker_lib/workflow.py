@@ -58,6 +58,7 @@ class WorkerConfig:
     agy_bin: str = "agy"
     task_class: str = "normal"
     requested_model: str | None = None
+    effort: str = "high"
     timeout_seconds: float = 600
     print_timeout_seconds: float = 540
     worktree_root: Path | None = None
@@ -238,6 +239,7 @@ def _run_with_optional_fallback(
             prompt,
             config.print_timeout_seconds,
             add_dirs=[str(workspace)],
+            effort=config.effort if bool(getattr(capabilities, "has_effort")) else None,
             sandbox=config.agy_sandbox_enabled
             and bool(getattr(capabilities, "has_sandbox")),
             dangerously_skip_permissions=_skip_agy_permissions(config),
@@ -415,6 +417,8 @@ def _start(
         "allowed_paths": normalized_allowed,
         "selected_model": model,
         "requested_model": config.requested_model,
+        "effort": config.effort if bool(getattr(capabilities, "has_effort")) else None,
+        "effort_enabled": bool(getattr(capabilities, "has_effort")),
         "discovered_models": models,
         "fallback": None,
         "attempts": [],
@@ -501,6 +505,7 @@ def _start(
             "duration_seconds": result.duration_seconds,
             "termination_reason": result.termination_reason,
             "selected_model": model,
+            "effort": config.effort if bool(getattr(capabilities, "has_effort")) else None,
             "discovered_models": models,
             "fallback": fallback,
             "attempts": attempts,
@@ -630,6 +635,8 @@ def start_isolated(
         "allowed_paths": normalized_allowed,
         "selected_model": model,
         "requested_model": config.requested_model,
+        "effort": config.effort if bool(getattr(capabilities, "has_effort")) else None,
+        "effort_enabled": bool(getattr(capabilities, "has_effort")),
         "discovered_models": models,
         "fallback": None,
         "attempts": [],
@@ -705,6 +712,7 @@ def start_isolated(
             "duration_seconds": result.duration_seconds,
             "termination_reason": result.termination_reason,
             "selected_model": model,
+            "effort": config.effort if bool(getattr(capabilities, "has_effort")) else None,
             "discovered_models": models,
             "fallback": fallback,
             "attempts": attempts,

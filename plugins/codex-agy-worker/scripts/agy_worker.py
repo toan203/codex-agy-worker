@@ -38,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--prompt", required=True)
     start.add_argument("--task-class", choices=("small", "normal", "complex"), default="normal")
     start.add_argument("--model")
+    start.add_argument("--effort", choices=("medium", "high"), default="high")
     start.add_argument("--timeout", type=float, default=600)
     start.add_argument("--print-timeout", type=float, default=540)
     start.add_argument("--worktree-root", type=Path)
@@ -93,6 +94,7 @@ def _doctor(args: argparse.Namespace) -> int:
             "model": capabilities.has_model,
             "mode": capabilities.has_mode,
             "sandbox": capabilities.has_sandbox,
+            "effort": capabilities.has_effort,
         },
         "git_available": git_available,
         "models": models,
@@ -128,6 +130,7 @@ def main() -> int:
             agy_bin=args.agy_bin,
             task_class=args.task_class,
             requested_model=args.model,
+            effort=args.effort,
             timeout_seconds=args.timeout,
             print_timeout_seconds=args.print_timeout,
             worktree_root=args.worktree_root,

@@ -52,6 +52,7 @@ class DoctorCliTests(unittest.TestCase):
         self.assertEqual(payload["models"], ["Gemini 3.5 Flash (High)"])
         self.assertTrue(payload["git_available"])
         self.assertTrue(payload["capabilities"]["mode"])
+        self.assertTrue(payload["capabilities"]["effort"])
         self.assertEqual(payload["repository"], str(self.repo.resolve()))
 
     def test_cli_starts_direct_run_and_inspects_manifest(self):

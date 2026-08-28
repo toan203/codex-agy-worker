@@ -33,7 +33,10 @@ def main() -> int:
         return 0
     if args == ["--help"]:
         stream = sys.stderr if os.environ.get("FAKE_AGY_HELP_STREAM") == "stderr" else sys.stdout
-        print("--print --print-timeout --model --mode --sandbox --add-dir", file=stream)
+        flags = "--print --print-timeout --model --mode --sandbox --add-dir"
+        if os.environ.get("FAKE_AGY_NO_EFFORT") != "1":
+            flags += " --effort"
+        print(flags, file=stream)
         return 0
     if args == ["models"]:
         print(os.environ.get("FAKE_AGY_MODELS", "Gemini 3.5 Flash (High)"))

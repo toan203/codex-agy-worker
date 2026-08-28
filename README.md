@@ -9,7 +9,7 @@ Codex remains in control: it chooses a live High/Thinking model, bounds the task
 - Read-only review mode with repository mutation detection.
 - Direct mode for small, localized edits in the current worktree.
 - Isolated mode with a dedicated worker branch and git worktree.
-- Runtime model discovery through `agy models`; no static model inventory.
+- Runtime model discovery through `agy models`, including AGY's newer model-id table output; no static model inventory.
 - Ranked multi-attempt fallback with per-attempt artifacts and quota-aware skips.
 - Trusted local AGY execution by default: no Antigravity sandbox prompt loop in headless mode.
 - Review prompts allow repository source, installed skills, MCP tools, Internet/web documentation, and external source code references when useful for evidence.
@@ -27,7 +27,7 @@ Codex remains in control: it chooses a live High/Thinking model, bounds the task
 - Codex with plugin support.
 - Python 3.10 or later.
 - Git.
-- An installed and authenticated AGY CLI with `--print`, `--print-timeout`, `--model`, and `--mode` support.
+- An installed and authenticated AGY CLI with `--print`, `--print-timeout`, `--model`, and `--mode` support. When AGY exposes `--effort`, the runner uses it.
 - A trusted local repository. AGY and its model provider may receive repository contents.
 
 Check the local runtime:
@@ -79,7 +79,9 @@ python3 plugins/codex-agy-worker/scripts/agy_worker.py --help
 
 ## Model policy
 
-The runner calls `agy models` for each run. Small and normal tasks use Gemini Flash High; complex tasks prefer Opus Thinking. Sonnet is explicit-only. Medium and Low are never used, including explicit requests. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.6-flash-high`, so new AGY model versions do not require a runner update.
+The runner calls `agy models` for each run. It accepts both older display-name output and newer AGY table output, where the first column is the canonical model ID passed back to `--model`. Small and normal tasks use Gemini Flash High; complex tasks prefer Opus Thinking. Sonnet is explicit-only. Medium and Low models are never used, including explicit requests. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.7-flash-high`, so new AGY model versions normally do not require a runner update.
+
+When AGY supports `--effort`, the runner passes `--effort high` by default. Manual runs may choose `--effort medium` or `--effort high`; `low` is intentionally not exposed by the Codex worker wrapper.
 
 Safe nonzero failures before workspace mutation use a live ranked chain: Opus/Sonnet to Gemini Pro High to Gemini Flash High, or Gemini Pro High to Gemini Flash High. Opus quota exhaustion skips the shared Sonnet pool, while Gemini Pro quota exhaustion still permits Flash. Timeout, interruption, guard violation, or mutation stops fallback. Schema-v2 manifests record `requested_model`, the final `selected_model`, every item in `attempts`, and `skipped_models` with file-backed stdout/stderr paths.
 
@@ -108,7 +110,7 @@ Gemini `/teamwork` opt-in uses:
 ```bash
 python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
   --repo . --execution isolated --task-class complex \
-  --model "Gemini Flash (High)" \
+  --model gemini-3.7-flash-high \
   --allow src/ --allow tests/ --prompt "Implement the bounded task." \
   --teamwork-user-opt-in --allow-teamwork \
   --teamwork-reason "user requested Gemini teamwork for independent areas"
