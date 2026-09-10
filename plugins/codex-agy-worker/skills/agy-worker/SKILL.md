@@ -31,15 +31,15 @@ Use direct mode only when allowed paths are explicit, verification is quick, and
 
 ## Discover and select a model
 
-Run `agy models` through `doctor` or the runner for every new run. Do not rely on versioned model names remembered from earlier tasks. The runner accepts older display-name output and newer AGY table output; for table output it passes the first-column canonical model ID back to `--model`. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.7-flash-high`. Automatic selection uses only these live categories:
+Run `agy models` through `doctor` or the runner for every new run. Do not rely on versioned model names remembered from earlier tasks. The runner accepts older display-name output and newer AGY table output; for table output it passes the first-column canonical model ID back to `--model`. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.8-flash-high`. Automatic selection uses only these live categories:
 
 Only High or Thinking models are eligible.
 
 - `small`: Gemini Flash High;
 - `normal`: Gemini Flash High;
-- `complex`: Opus Thinking, then Gemini Pro High or Gemini Flash High if Opus is not live.
+- `complex`: Opus Thinking if live, then Gemini Pro High, then Gemini Flash High.
 
-Sonnet is explicit-only: use it only when the user selects its exact currently available Thinking name. Reject Medium and Low even when requested.
+Sonnet is explicit-only when live: use it only when the user selects its exact currently available Thinking name. Reject Medium and Low even when requested.
 
 When `doctor` reports AGY `effort` support, the runner passes `--effort high` by default. You may pass `--effort medium` or `--effort high` for manual runs when the task calls for it. Do not pass or request `low`.
 

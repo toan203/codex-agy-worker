@@ -28,26 +28,38 @@ MODELS = [
 NEW_AGY_MODELS_OUTPUT = "\n".join(
     [
         "Fetching available models...",
+        "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
+        "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)",
+        "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
         "gemini-3.7-flash-high\tGemini 3.7 Flash (High)",
         "gemini-3.7-flash-medium\tGemini 3.7 Flash (Medium)",
+        "gemini-3.7-flash-low\tGemini 3.7 Flash (Low)",
         "gemini-3.6-flash-high\tGemini 3.6 Flash (High)",
-        "gemini-3.1-pro-high\tGemini 3.1 Pro (High)",
+        "gemini-3.6-flash-medium\tGemini 3.6 Flash (Medium)",
+        "gemini-3.6-flash-low\tGemini 3.6 Flash (Low)",
+        "gemini-3.5-flash-high\tGemini 3.5 Flash (High)",
+        "gemini-3.5-flash-medium\tGemini 3.5 Flash (Medium)",
+        "gemini-3.5-flash-low\tGemini 3.5 Flash (Low)",
         "gemini-3.1-pro-low\tGemini 3.1 Pro (Low)",
-        "claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)",
-        "claude-opus-4-6-thinking\tClaude Opus 4.6 (Thinking)",
-        "gpt-oss-120b-medium\tGPT-OSS 120B (Medium)",
+        "gemini-3.1-pro-high\tGemini 3.1 Pro (High)",
     ]
 )
 
 NEW_AGY_MODELS = [
+    "gemini-3.8-flash-high",
+    "gemini-3.8-flash-medium",
+    "gemini-3.8-flash-low",
     "gemini-3.7-flash-high",
     "gemini-3.7-flash-medium",
+    "gemini-3.7-flash-low",
     "gemini-3.6-flash-high",
-    "gemini-3.1-pro-high",
+    "gemini-3.6-flash-medium",
+    "gemini-3.6-flash-low",
+    "gemini-3.5-flash-high",
+    "gemini-3.5-flash-medium",
+    "gemini-3.5-flash-low",
     "gemini-3.1-pro-low",
-    "claude-sonnet-4-6",
-    "claude-opus-4-6-thinking",
-    "gpt-oss-120b-medium",
+    "gemini-3.1-pro-high",
 ]
 
 
@@ -81,7 +93,7 @@ class ModelTests(unittest.TestCase):
     def test_normal_task_prefers_newest_flash_high_model_id(self):
         self.assertEqual(
             select_model(NEW_AGY_MODELS, "normal", None),
-            "gemini-3.7-flash-high",
+            "gemini-3.8-flash-high",
         )
 
     def test_small_task_prefers_flash_high(self):
@@ -103,9 +115,20 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(select_model(models, "complex", None), models[0])
 
     def test_complex_task_prefers_new_opus_thinking_id_before_gemini(self):
+        models = [
+            "gemini-3.8-flash-high",
+            "gemini-3.1-pro-high",
+            "claude-opus-4-6-thinking",
+        ]
+        self.assertEqual(
+            select_model(models, "complex", None),
+            "claude-opus-4-6-thinking",
+        )
+
+    def test_complex_task_uses_gemini_pro_high_when_opus_is_not_live(self):
         self.assertEqual(
             select_model(NEW_AGY_MODELS, "complex", None),
-            "claude-opus-4-6-thinking",
+            "gemini-3.1-pro-high",
         )
 
     def test_lowercase_high_suffix_keeps_gemini_fallback_chain(self):
@@ -135,7 +158,11 @@ class ModelTests(unittest.TestCase):
         self.assertNotEqual(select_model(MODELS, "normal", None), MODELS[2])
         self.assertEqual(select_model(MODELS, "normal", MODELS[2]), MODELS[2])
         self.assertEqual(
-            select_model(NEW_AGY_MODELS, "normal", "claude-sonnet-4-6"),
+            select_model(
+                [*NEW_AGY_MODELS, "claude-sonnet-4-6"],
+                "normal",
+                "claude-sonnet-4-6",
+            ),
             "claude-sonnet-4-6",
         )
 

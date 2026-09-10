@@ -79,7 +79,7 @@ python3 plugins/codex-agy-worker/scripts/agy_worker.py --help
 
 ## Model policy
 
-The runner calls `agy models` for each run. It accepts both older display-name output and newer AGY table output, where the first column is the canonical model ID passed back to `--model`. Small and normal tasks use Gemini Flash High; complex tasks prefer Opus Thinking. Sonnet is explicit-only. Medium and Low models are never used, including explicit requests. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.7-flash-high`, so new AGY model versions normally do not require a runner update.
+The runner calls `agy models` for each run. It accepts both older display-name output and newer AGY table output, where the first column is the canonical model ID passed back to `--model`. Small and normal tasks use Gemini Flash High; complex tasks prefer Opus Thinking when it is live, otherwise Gemini Pro High and then Gemini Flash High. Sonnet is explicit-only when live. Medium and Low models are never used, including explicit requests. Model family names and High/Thinking labels are matched case-insensitively, including lowercase AGY model IDs such as `gemini-3.8-flash-high`, so new AGY model versions normally do not require a runner update.
 
 When AGY supports `--effort`, the runner passes `--effort high` by default. Manual runs may choose `--effort medium` or `--effort high`; `low` is intentionally not exposed by the Codex worker wrapper.
 
@@ -110,7 +110,7 @@ Gemini `/teamwork` opt-in uses:
 ```bash
 python3 plugins/codex-agy-worker/scripts/agy_worker.py start \
   --repo . --execution isolated --task-class complex \
-  --model gemini-3.7-flash-high \
+  --model gemini-3.8-flash-high \
   --allow src/ --allow tests/ --prompt "Implement the bounded task." \
   --teamwork-user-opt-in --allow-teamwork \
   --teamwork-reason "user requested Gemini teamwork for independent areas"
